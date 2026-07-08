@@ -92,18 +92,38 @@ chrome.downloads.onChanged.addListener((d) => {
   }
 });
 
+// Ask the offscreen document for a Blob URL, retrying until its message
+// listener is ready (createDocument resolves before the script registers).
+async function blobUrlViaOffscreen(b64: string, mime: string): Promise<string | null> {
+  try {
+    await ensureOffscreen();
+    for (let attempt = 0; attempt < 15; attempt++) {
+      try {
+        const url = await chrome.runtime.sendMessage({ target: 'offscreen', kind: 'blob', b64, mime });
+        if (typeof url === 'string' && url) return url;
+      } catch {
+        /* offscreen listener not up yet */
+      }
+      await delay(100);
+    }
+  } catch {
+    /* offscreen unavailable */
+  }
+  offscreenReady = null; // force recreation on the next attempt
+  return null;
+}
+
 async function downloadZip(entries: ZipEntry[], zipPath: string): Promise<void> {
   const bytes = await makeZip(entries);
-  await ensureOffscreen();
-  const url = (await chrome.runtime.sendMessage({
-    target: 'offscreen',
-    kind: 'blob',
-    b64: bytesToBase64(bytes),
-    mime: 'application/zip',
-  })) as string | undefined;
-  if (!url) throw new Error('Failed to create the download archive.');
+  const b64 = bytesToBase64(bytes);
+  const blobUrl = await blobUrlViaOffscreen(b64, 'application/zip');
+  // Fall back to a data: URL if the offscreen document couldn't be used, so a
+  // download always happens (data: URLs are fine for typical archive sizes).
+  const url = blobUrl ?? `data:application/zip;base64,${b64}`;
+  if (!blobUrl) console.warn('[acs] offscreen unavailable — using data: URL fallback');
+  console.info('[acs] downloading zip:', zipPath, `(${entries.length} files, ${bytes.length} bytes)`);
   const id = await startDownload(url, zipPath);
-  pendingRevoke.set(id, url);
+  if (blobUrl) pendingRevoke.set(id, blobUrl);
 }
 
 /** Save one conversation as a zip (json+md) or as individual files. */
@@ -277,6 +297,7 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
         await endExport(0, ids.length, res.error);
         return { ok: false, error: res.error ?? 'DOM export failed' };
       }
+      console.info('[acs] export(gemini): received', res.conversations?.length ?? 0, 'of', ids.length, 'requested');
       for (const conv of res.conversations ?? []) {
         if (conv?.messages?.length) {
           convs.push(conv);

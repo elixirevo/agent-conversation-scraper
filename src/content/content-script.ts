@@ -154,11 +154,20 @@ function scrapeClaude(): Message[] {
 
 function scrapeGemini(): Message[] {
   const messages: Message[] = [];
-  document.querySelectorAll('user-query, model-response').forEach((el) => {
+  const turns = document.querySelectorAll('user-query, model-response');
+  turns.forEach((el) => {
     const isUser = el.tagName.toLowerCase() === 'user-query';
-    const body = el.querySelector('.query-text, .markdown, .model-response-text') ?? el;
+    const body = el.querySelector('.query-text, .markdown, .model-response-text, message-content') ?? el;
     pushMessage(messages, isUser ? 'user' : 'assistant', elText(body));
   });
+  if (messages.length === 0) {
+    // Fallback for UI variations: read query/response text blocks directly.
+    document.querySelectorAll('.query-text, .model-response-text, message-content').forEach((el) => {
+      const isUser = !!el.closest('user-query, .user-query, [class*="query" i]');
+      pushMessage(messages, isUser ? 'user' : 'assistant', elText(el));
+    });
+  }
+  console.debug('[acs] gemini scrape:', turns.length, 'turns ->', messages.length, 'messages');
   return messages;
 }
 
@@ -201,7 +210,10 @@ function sleep(ms: number): Promise<void> {
 function geminiItemElements(): HTMLElement[] {
   for (const sel of GEMINI_ITEM_SELECTORS) {
     const els = Array.from(document.querySelectorAll<HTMLElement>(sel));
-    if (els.length) return els;
+    if (els.length) {
+      console.debug('[acs] gemini items via', JSON.stringify(sel), '=', els.length);
+      return els;
+    }
   }
   return [];
 }
@@ -233,6 +245,7 @@ async function geminiCollectList(): Promise<ConversationRef[]> {
   if (detectProvider() !== 'gemini') throw new Error('Not a Gemini tab');
   await geminiExpandSidebar();
   const els = geminiItemElements();
+  console.debug('[acs] gemini list:', els.length, 'sidebar items');
   if (!els.length) throw new Error('Could not find the Gemini conversation list (selectors may need updating).');
   return els.map((el, i) => ({
     provider: 'gemini' as Provider,
@@ -241,10 +254,16 @@ async function geminiCollectList(): Promise<ConversationRef[]> {
   }));
 }
 
+function geminiConversationReady(): boolean {
+  return (
+    document.querySelector('user-query, model-response, .query-text, .model-response-text, message-content') != null
+  );
+}
+
 async function geminiWaitForConversation(): Promise<void> {
-  for (let i = 0; i < 40; i++) {
-    if (document.querySelectorAll('user-query, model-response').length > 0) {
-      await sleep(400); // let render/stream settle
+  for (let i = 0; i < 24; i++) {
+    if (geminiConversationReady()) {
+      await sleep(500); // let render/stream settle
       return;
     }
     await sleep(250);
@@ -258,15 +277,19 @@ async function geminiScrapeMany(ids: string[]): Promise<Conversation[]> {
   const wanted = ids
     .map((id) => Number(id.replace(/^gem-/, '')))
     .filter((i) => Number.isInteger(i) && snapshot[i]);
+  console.debug('[acs] gemini export: requested', ids.length, '-> resolved', wanted.length, 'items');
 
   const out: Conversation[] = [];
   let done = 0;
+  let empty = 0;
   for (const index of wanted) {
     const el = snapshot[index];
     const fallbackTitle = geminiTitleOf(el);
     try {
       el.scrollIntoView({ block: 'center' });
-      el.click();
+      // The list item itself may be a wrapper; prefer an inner link/button.
+      const clickable = (el.querySelector('a, [role="button"], button') as HTMLElement | null) ?? el;
+      clickable.click();
       await geminiWaitForConversation();
       const messages = scrapeGemini();
       if (messages.length) {
@@ -280,14 +303,18 @@ async function geminiScrapeMany(ids: string[]): Promise<Conversation[]> {
           scrapedAt: new Date().toISOString(),
           source: 'dom',
         });
+      } else {
+        empty++;
+        console.warn('[acs] gemini export: 0 messages for item', index, JSON.stringify(fallbackTitle));
       }
-    } catch {
-      /* skip this one */
+    } catch (e) {
+      console.warn('[acs] gemini export: error on item', index, (e as Error)?.message ?? e);
     }
     done++;
     safeSendMessage({ type: 'EXPORT_PROGRESS', done, total: wanted.length });
     await sleep(300);
   }
+  console.info('[acs] gemini export: scraped', out.length, 'of', wanted.length, `(${empty} empty)`);
   return out;
 }
 
