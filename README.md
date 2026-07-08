@@ -7,6 +7,8 @@ A Chrome extension (Manifest V3) that saves your **Claude**, **ChatGPT**, and
   conversation you're currently viewing.
 - **Bulk export** — from the popup, list all your conversations on a site and
   export a selected subset.
+- **One file, not dozens** — output is bundled into a single `.zip` (a whole
+  bulk export becomes one archive). Can be turned off in Settings.
 - **Hybrid extraction** — it prefers each site's internal API responses
   (clean, structured) and falls back to scraping the rendered DOM when needed.
 - **Local only** — files go straight to your browser's Downloads folder via
@@ -52,13 +54,15 @@ npm run build && npm test   # node:test against compiled dist/
 - **Selector drift:** the DOM fallback selectors (in `content-script.ts`) and
   the API endpoint shapes (in `providers/*.ts`) track the live web apps and may
   need updates when those UIs change. Verify against DevTools → Network.
-- **Gemini** uses an obfuscated `batchexecute` RPC, so it is DOM-only and has no
-  bulk export.
+- **Gemini** uses an obfuscated `batchexecute` RPC, so it is DOM-only. Bulk
+  export works by driving the sidebar — expanding the list, then opening and
+  scraping each conversation. This is best-effort and the sidebar selectors
+  (`GEMINI_*` in `content-script.ts`) are the most likely thing to need tuning.
 - **ChatGPT** bulk export needs the page's auth token, which is captured after
   the app makes its first request — reload the tab if listing returns an auth error.
-- **Large exports:** downloads use `data:` URLs from the service worker. For very
-  large conversations, switching to an Offscreen Document + Blob URL would be the
-  next improvement.
+- **Zip downloads** are built in the service worker and turned into a Blob URL by
+  an Offscreen Document (`src/offscreen/`). Turning zip off in Settings falls back
+  to individual `data:`-URL file downloads.
 - Personal-backup use only — respect each service's Terms of Service and keep the
   bulk request delay reasonable.
 ```

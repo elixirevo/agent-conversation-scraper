@@ -7,6 +7,7 @@ async function load(): Promise<void> {
   ($('folder') as HTMLInputElement).value = s.folder;
   ($('saveJson') as HTMLInputElement).checked = s.saveJson;
   ($('saveMarkdown') as HTMLInputElement).checked = s.saveMarkdown;
+  ($('zip') as HTMLInputElement).checked = s.zip;
   ($('p-chatgpt') as HTMLInputElement).checked = s.providers.chatgpt;
   ($('p-claude') as HTMLInputElement).checked = s.providers.claude;
   ($('p-gemini') as HTMLInputElement).checked = s.providers.gemini;
@@ -19,6 +20,7 @@ $('save').addEventListener('click', async () => {
     folder,
     saveJson: ($('saveJson') as HTMLInputElement).checked,
     saveMarkdown: ($('saveMarkdown') as HTMLInputElement).checked,
+    zip: ($('zip') as HTMLInputElement).checked,
     providers: {
       chatgpt: ($('p-chatgpt') as HTMLInputElement).checked,
       claude: ($('p-claude') as HTMLInputElement).checked,

@@ -8,7 +8,10 @@ import type { ProviderAdapter } from './types.js';
 export const gemini: ProviderAdapter = {
   id: 'gemini',
   needsAuthHeader: false,
-  supportsBulk: false,
+  // Bulk export is done by driving the sidebar in the content script, since the
+  // batchexecute RPC can't be parsed reliably.
+  supportsBulk: true,
+  domBulk: true,
 
   hostMatch: (host) => host.endsWith('gemini.google.com'),
 

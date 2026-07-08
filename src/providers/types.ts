@@ -46,6 +46,9 @@ export interface ProviderAdapter {
 
   /** True when bulk export is supported for this provider. */
   supportsBulk: boolean;
+
+  /** True when bulk export works by driving the page's DOM rather than the API (Gemini). */
+  domBulk?: boolean;
 }
 
 /** Map a provider-specific role string to our normalized Role, or null to drop. */

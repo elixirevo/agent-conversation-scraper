@@ -5,13 +5,15 @@
 //   4. Inject a floating "Save" button.
 //
 // Self-contained classic script: type-only imports (erased at compile time).
-import type { Provider, Conversation, Message, Role } from '../lib/schema.js';
+import type { Provider, Conversation, ConversationRef, Message, Role } from '../lib/schema.js';
 import type {
   RuntimeMessage,
   TabMessage,
   SaveResult,
   FetchJsonResult,
   ScrapeDomResult,
+  ScrapeManyResult,
+  ListResult,
 } from '../lib/messages.js';
 
 const WINDOW_TAG = 'acs-interceptor';
@@ -81,6 +83,20 @@ chrome.runtime.onMessage.addListener((message: TabMessage, _sender, sendResponse
       .catch((e) => sendResponse({ ok: false, error: String(e) } as FetchJsonResult));
     return true; // async response
   }
+
+  if (message.type === 'DOM_LIST') {
+    geminiCollectList()
+      .then((items) => sendResponse({ ok: true, items } as ListResult))
+      .catch((e) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) } as ListResult));
+    return true; // async response
+  }
+
+  if (message.type === 'DOM_SCRAPE_MANY') {
+    geminiScrapeMany(message.ids)
+      .then((conversations) => sendResponse({ ok: true, conversations } as ScrapeManyResult))
+      .catch((e) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) } as ScrapeManyResult));
+    return true; // async response
+  }
   return undefined;
 });
 
@@ -145,6 +161,115 @@ function scrapeCurrentConversation(): Conversation {
     scrapedAt: new Date().toISOString(),
     source: 'dom',
   };
+}
+
+// --- Gemini bulk export (DOM traversal) ------------------------------------
+// Gemini has no parseable API, so bulk export drives the sidebar: expand the
+// conversation list, then open + scrape each conversation. These selectors are
+// the most fragile part of the extension and may need tuning against the live UI.
+const GEMINI_ITEM_SELECTORS = [
+  '[data-test-id="conversation"]',
+  '.conversation-items-container [role="button"]',
+  'conversations-list [role="listitem"]',
+  '.conversation',
+];
+const GEMINI_SHOW_MORE_SELECTORS = ['[data-test-id="show-more-button"]', 'button[aria-label*="more" i]'];
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function geminiItemElements(): HTMLElement[] {
+  for (const sel of GEMINI_ITEM_SELECTORS) {
+    const els = Array.from(document.querySelectorAll<HTMLElement>(sel));
+    if (els.length) return els;
+  }
+  return [];
+}
+
+async function geminiExpandSidebar(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    let acted = false;
+    for (const sel of GEMINI_SHOW_MORE_SELECTORS) {
+      const btn = document.querySelector<HTMLElement>(sel);
+      if (btn) {
+        btn.click();
+        acted = true;
+      }
+    }
+    const before = geminiItemElements();
+    before[before.length - 1]?.scrollIntoView({ block: 'end' });
+    await sleep(500);
+    const after = geminiItemElements();
+    if (!acted && after.length === before.length) break; // nothing new loaded
+  }
+}
+
+function geminiTitleOf(el: HTMLElement): string {
+  const t = (el.getAttribute('aria-label') || el.innerText || el.textContent || '').trim();
+  return t.replace(/\s+/g, ' ').slice(0, 200) || 'Gemini conversation';
+}
+
+async function geminiCollectList(): Promise<ConversationRef[]> {
+  if (detectProvider() !== 'gemini') throw new Error('Not a Gemini tab');
+  await geminiExpandSidebar();
+  const els = geminiItemElements();
+  if (!els.length) throw new Error('Could not find the Gemini conversation list (selectors may need updating).');
+  return els.map((el, i) => ({
+    provider: 'gemini' as Provider,
+    conversationId: `gem-${i}`, // positional; resolved to the real id after opening
+    title: geminiTitleOf(el),
+  }));
+}
+
+async function geminiWaitForConversation(): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    if (document.querySelectorAll('user-query, model-response').length > 0) {
+      await sleep(400); // let render/stream settle
+      return;
+    }
+    await sleep(250);
+  }
+}
+
+async function geminiScrapeMany(ids: string[]): Promise<Conversation[]> {
+  if (detectProvider() !== 'gemini') throw new Error('Not a Gemini tab');
+  await geminiExpandSidebar();
+  const snapshot = geminiItemElements(); // stable element refs for this run
+  const wanted = ids
+    .map((id) => Number(id.replace(/^gem-/, '')))
+    .filter((i) => Number.isInteger(i) && snapshot[i]);
+
+  const out: Conversation[] = [];
+  let done = 0;
+  for (const index of wanted) {
+    const el = snapshot[index];
+    const fallbackTitle = geminiTitleOf(el);
+    try {
+      el.scrollIntoView({ block: 'center' });
+      el.click();
+      await geminiWaitForConversation();
+      const messages = scrapeGemini();
+      if (messages.length) {
+        const domTitle = pageTitle('gemini');
+        out.push({
+          provider: 'gemini',
+          conversationId: conversationId('gemini') || `dom-${Date.now()}-${index}`,
+          title: domTitle !== 'Untitled conversation' ? domTitle : fallbackTitle,
+          url: location.href,
+          messages,
+          scrapedAt: new Date().toISOString(),
+          source: 'dom',
+        });
+      }
+    } catch {
+      /* skip this one */
+    }
+    done++;
+    chrome.runtime.sendMessage({ type: 'EXPORT_PROGRESS', done, total: wanted.length }).catch(() => {});
+    await sleep(300);
+  }
+  return out;
 }
 
 // --- 4. floating save button ----------------------------------------------

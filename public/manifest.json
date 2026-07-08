@@ -3,7 +3,7 @@
   "name": "Agent Conversation Scraper",
   "version": "0.1.0",
   "description": "Save your Claude, ChatGPT and Gemini conversations to local JSON + Markdown files.",
-  "permissions": ["downloads", "storage"],
+  "permissions": ["downloads", "storage", "offscreen"],
   "host_permissions": [
     "https://chatgpt.com/*",
     "https://chat.openai.com/*",

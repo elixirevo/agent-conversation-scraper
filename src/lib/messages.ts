@@ -35,7 +35,11 @@ export type TabMessage =
   // SW -> content: scrape the currently rendered conversation from the DOM
   | { type: 'SCRAPE_DOM' }
   // SW -> content: run a same-origin fetch (reuses the page's session cookies)
-  | { type: 'FETCH_JSON'; url: string; headers?: Record<string, string> };
+  | { type: 'FETCH_JSON'; url: string; headers?: Record<string, string> }
+  // SW -> content: collect the conversation list from the page's sidebar (Gemini)
+  | { type: 'DOM_LIST' }
+  // SW -> content: open + scrape each listed conversation in turn (Gemini)
+  | { type: 'DOM_SCRAPE_MANY'; ids: string[] };
 
 export interface SaveResult {
   ok: boolean;
@@ -70,6 +74,24 @@ export interface ScrapeDomResult {
   ok: boolean;
   error?: string;
   conversation?: Conversation;
+}
+
+export interface ScrapeManyResult {
+  ok: boolean;
+  error?: string;
+  conversations?: Conversation[];
+}
+
+/** Persisted (chrome.storage.session) so the popup can restore in-flight state. */
+export interface ExportState {
+  running: boolean;
+  finished: boolean;
+  provider: Provider | null;
+  done: number;
+  total: number;
+  savedCount: number;
+  error?: string;
+  updatedAt: number;
 }
 
 export interface FetchJsonResult {

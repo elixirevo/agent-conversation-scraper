@@ -5,6 +5,8 @@ export interface Settings {
   folder: string;
   saveJson: boolean;
   saveMarkdown: boolean;
+  /** Bundle output into a single .zip instead of separate file downloads. */
+  zip: boolean;
   /** Per-provider enable/disable. */
   providers: Record<Provider, boolean>;
   /** Delay between requests during bulk export, in ms (be nice to the server). */
@@ -15,6 +17,7 @@ export const DEFAULT_SETTINGS: Settings = {
   folder: 'agent-conversations',
   saveJson: true,
   saveMarkdown: true,
+  zip: true,
   providers: { chatgpt: true, claude: true, gemini: true },
   bulkDelayMs: 800,
 };

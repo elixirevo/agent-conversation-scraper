@@ -1,9 +1,11 @@
 import { adapterForUrl, adapterForHost, adapterById } from '../providers/registry.js';
 import type { ParseContext } from '../providers/types.js';
 import type { Conversation, ConversationRef, Provider } from '../lib/schema.js';
-import { downloadConversation } from '../lib/download.js';
+import { conversationEntries, downloadIndividual, startDownload } from '../lib/download.js';
+import { makeZip, bytesToBase64, type ZipEntry } from '../lib/zip.js';
+import { buildFilename, isoDate } from '../lib/slug.js';
 import { markSaved, isUnchanged } from '../lib/saved-index.js';
-import { getSettings } from '../lib/settings.js';
+import { getSettings, type Settings } from '../lib/settings.js';
 import type {
   RuntimeMessage,
   TabMessage,
@@ -12,6 +14,9 @@ import type {
   TabContext,
   FetchJsonResult,
   ScrapeDomResult,
+  ScrapeManyResult,
+  ExportState,
+  ExportProgress,
 } from '../lib/messages.js';
 
 // --- session-scoped state (survives SW restarts, cleared on browser close) --
@@ -32,6 +37,91 @@ async function authHeaders(origin: string): Promise<Record<string, string>> {
 }
 
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+// --- export state (so the popup can restore after it auto-closes) ----------
+async function setExportState(patch: Partial<ExportState>): Promise<void> {
+  const cur =
+    (await sget<ExportState>('exportState')) ??
+    { running: false, finished: false, provider: null, done: 0, total: 0, savedCount: 0, updatedAt: 0 };
+  await sset('exportState', { ...cur, ...patch, updatedAt: Date.now() });
+}
+function broadcastProgress(p: Omit<ExportProgress, 'type'>): void {
+  chrome.runtime.sendMessage({ type: 'EXPORT_PROGRESS', ...p } satisfies ExportProgress).catch(() => {});
+}
+async function beginExport(provider: Provider, total: number): Promise<void> {
+  await setExportState({ running: true, finished: false, provider, done: 0, total, savedCount: 0, error: undefined });
+  broadcastProgress({ done: 0, total });
+}
+async function reportProgress(done: number, total: number, saved: number): Promise<void> {
+  await setExportState({ done, total, savedCount: saved });
+  broadcastProgress({ done, total });
+}
+async function endExport(saved: number, total: number, error?: string): Promise<void> {
+  await setExportState({ running: false, finished: true, done: total, total, savedCount: saved, error });
+  broadcastProgress({ done: total, total, finished: true });
+}
+
+// --- offscreen document: mint Blob URLs for zip downloads ------------------
+let offscreenReady: Promise<void> | null = null;
+function ensureOffscreen(): Promise<void> {
+  if (!offscreenReady) {
+    offscreenReady = (async () => {
+      try {
+        await chrome.offscreen.createDocument({
+          url: 'offscreen/offscreen.html',
+          reasons: ['BLOBS'] as unknown as chrome.offscreen.Reason[],
+          justification: 'Create Blob URLs to download zipped conversation archives.',
+        });
+      } catch {
+        /* a document already exists — fine */
+      }
+    })();
+  }
+  return offscreenReady;
+}
+
+const pendingRevoke = new Map<number, string>();
+chrome.downloads.onChanged.addListener((d) => {
+  const state = d.state?.current;
+  if (state === 'complete' || state === 'interrupted') {
+    const url = pendingRevoke.get(d.id);
+    if (url) {
+      chrome.runtime.sendMessage({ target: 'offscreen', kind: 'revoke', url }).catch(() => {});
+      pendingRevoke.delete(d.id);
+    }
+  }
+});
+
+async function downloadZip(entries: ZipEntry[], zipPath: string): Promise<void> {
+  const bytes = await makeZip(entries);
+  await ensureOffscreen();
+  const url = (await chrome.runtime.sendMessage({
+    target: 'offscreen',
+    kind: 'blob',
+    b64: bytesToBase64(bytes),
+    mime: 'application/zip',
+  })) as string | undefined;
+  if (!url) throw new Error('Failed to create the download archive.');
+  const id = await startDownload(url, zipPath);
+  pendingRevoke.set(id, url);
+}
+
+/** Save one conversation as a zip (json+md) or as individual files. */
+async function saveBundle(c: Conversation, settings: Settings): Promise<void> {
+  if (settings.zip) await downloadZip(conversationEntries(c, settings), `${settings.folder}/${buildFilename(c)}.zip`);
+  else await downloadIndividual(c, settings);
+}
+
+/** Download a set of conversations: one combined zip, or individual files. */
+async function finalizeExport(convs: Conversation[], settings: Settings, provider: Provider): Promise<void> {
+  if (convs.length === 0) return;
+  if (settings.zip) {
+    const entries = convs.flatMap((c) => conversationEntries(c, settings));
+    await downloadZip(entries, `${settings.folder}/${provider}-export-${isoDate()}.zip`);
+  } else {
+    for (const c of convs) await downloadIndividual(c, settings);
+  }
+}
 
 // --- tab messaging ---------------------------------------------------------
 function sendToTab<T>(tabId: number, message: TabMessage): Promise<T> {
@@ -78,39 +168,32 @@ async function saveCurrent(tabId: number, pageUrl: string): Promise<SaveResult> 
   if (!settings.providers[adapter.id]) return { ok: false, error: `${adapter.id} is disabled in settings` };
 
   const origin = new URL(pageUrl).origin;
-  const orgId = await sget<string>(orgKey(origin));
-  const ctx: ParseContext = { pageUrl, origin, orgId };
+  const ctx: ParseContext = { pageUrl, origin, orgId: await sget<string>(orgKey(origin)) };
   const convId = adapter.parsePageUrl(pageUrl);
   let conversation: Conversation | null = null;
 
-  // 1) use an already-intercepted network response, if we have one
   if (convId) {
     const cached = await sget<unknown>(capKey(adapter.id, convId));
     if (cached) conversation = adapter.parseConversation(cached, ctx);
   }
-
-  // 2) otherwise actively fetch the conversation API (still "network" quality)
   if (!conversation && convId && adapter.conversationApiUrl) {
     try {
       const path = adapter.conversationApiUrl(convId, ctx);
       if (path) {
         const headers = adapter.needsAuthHeader ? await authHeaders(origin) : {};
-        const body = await fetchViaTab(tabId, origin, path, headers);
-        conversation = adapter.parseConversation(body, ctx);
+        conversation = adapter.parseConversation(await fetchViaTab(tabId, origin, path, headers), ctx);
       }
     } catch {
       /* fall through to DOM */
     }
   }
-
-  // 3) last resort: scrape the rendered DOM
   if (!conversation) {
     const res = await sendToTab<ScrapeDomResult>(tabId, { type: 'SCRAPE_DOM' });
     if (!res.ok || !res.conversation) return { ok: false, error: res.error ?? 'Could not read the conversation' };
     conversation = res.conversation;
   }
 
-  await downloadConversation(conversation, settings);
+  await saveBundle(conversation, settings);
   await markSaved(conversation);
   return { ok: true, conversationId: conversation.conversationId, title: conversation.title };
 }
@@ -130,6 +213,16 @@ async function listConversations(provider: Provider, tabId: number): Promise<Lis
   const adapter = adapterById(provider);
   if (!adapter?.supportsBulk) return { ok: false, error: `Bulk export is not supported for ${provider}` };
 
+  // Gemini: gather the list from the page's sidebar.
+  if (adapter.domBulk) {
+    try {
+      const res = await sendToTab<ListResult>(tabId, { type: 'DOM_LIST' });
+      return res;
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  }
+
   const tab = await chrome.tabs.get(tabId);
   if (!tab.url) return { ok: false, error: 'Could not read the active tab URL' };
   const origin = new URL(tab.url).origin;
@@ -148,8 +241,7 @@ async function listConversations(provider: Provider, tabId: number): Promise<Lis
     for (let offset = 0; offset < 5000; offset += 100) {
       const path = adapter.listApiUrl?.(ctx, offset);
       if (!path) break;
-      const body = await fetchViaTab(tabId, origin, path, headers);
-      const batch = adapter.parseList?.(body) ?? [];
+      const batch = adapter.parseList?.(await fetchViaTab(tabId, origin, path, headers)) ?? [];
       items.push(...batch);
       if (batch.length < 100) break;
       await delay(200);
@@ -160,41 +252,69 @@ async function listConversations(provider: Provider, tabId: number): Promise<Lis
   return { ok: true, items };
 }
 
-// --- bulk export: fetch + save selected ------------------------------------
+// --- bulk export: fetch/scrape + save selected -----------------------------
 async function exportSelected(provider: Provider, tabId: number, ids: string[]): Promise<SaveResult> {
   const adapter = adapterById(provider);
   if (!adapter?.supportsBulk) return { ok: false, error: `Bulk export is not supported for ${provider}` };
 
   const settings = await getSettings();
-  const tab = await chrome.tabs.get(tabId);
-  if (!tab.url) return { ok: false, error: 'Could not read the active tab URL' };
-  const origin = new URL(tab.url).origin;
-  const baseCtx: ParseContext = { pageUrl: tab.url, origin, orgId: await sget<string>(orgKey(origin)) };
-  const headers = adapter.needsAuthHeader ? await authHeaders(origin) : {};
+  await beginExport(provider, ids.length);
 
-  let done = 0;
-  let saved = 0;
-  const total = ids.length;
-  for (const id of ids) {
-    try {
-      const path = adapter.conversationApiUrl?.(id, baseCtx);
-      if (!path) throw new Error('No conversation API URL');
-      const body = await fetchViaTab(tabId, origin, path, headers);
-      const conv = adapter.parseConversation(body, { ...baseCtx, pageUrl: adapter.pageUrlFor(id) });
-      if (conv && conv.messages.length && !(await isUnchanged(conv))) {
-        await downloadConversation(conv, settings);
-        await markSaved(conv);
-        saved++;
+  try {
+    const convs: Conversation[] = [];
+    let saved = 0;
+
+    if (adapter.domBulk) {
+      // Gemini: the content script opens + scrapes each conversation and
+      // streams EXPORT_PROGRESS as it goes; it returns them all at the end.
+      const res = await sendToTab<ScrapeManyResult>(tabId, { type: 'DOM_SCRAPE_MANY', ids });
+      if (!res.ok) {
+        await endExport(0, ids.length, res.error);
+        return { ok: false, error: res.error ?? 'DOM export failed' };
       }
-    } catch {
-      /* keep going; the count reflects successes */
+      for (const conv of res.conversations ?? []) {
+        if (conv?.messages?.length && !(await isUnchanged(conv))) {
+          convs.push(conv);
+          await markSaved(conv);
+          saved++;
+        }
+      }
+    } else {
+      const tab = await chrome.tabs.get(tabId);
+      if (!tab.url) return { ok: false, error: 'Could not read the active tab URL' };
+      const origin = new URL(tab.url).origin;
+      const ctx: ParseContext = { pageUrl: tab.url, origin, orgId: await sget<string>(orgKey(origin)) };
+      const headers = adapter.needsAuthHeader ? await authHeaders(origin) : {};
+      let done = 0;
+      for (const id of ids) {
+        try {
+          const path = adapter.conversationApiUrl?.(id, ctx);
+          if (!path) throw new Error('No conversation API URL');
+          const conv = adapter.parseConversation(await fetchViaTab(tabId, origin, path, headers), {
+            ...ctx,
+            pageUrl: adapter.pageUrlFor(id),
+          });
+          if (conv?.messages.length && !(await isUnchanged(conv))) {
+            convs.push(conv);
+            await markSaved(conv);
+            saved++;
+          }
+        } catch {
+          /* keep going */
+        }
+        done++;
+        await reportProgress(done, ids.length, saved);
+        if (done < ids.length) await delay(settings.bulkDelayMs);
+      }
     }
-    done++;
-    chrome.runtime.sendMessage({ type: 'EXPORT_PROGRESS', done, total, label: id }).catch(() => {});
-    if (done < total) await delay(settings.bulkDelayMs);
+
+    await finalizeExport(convs, settings, provider);
+    await endExport(saved, ids.length);
+    return { ok: true, savedCount: saved };
+  } catch (e) {
+    await endExport(0, ids.length, (e as Error).message);
+    return { ok: false, error: (e as Error).message };
   }
-  chrome.runtime.sendMessage({ type: 'EXPORT_PROGRESS', done, total, finished: true }).catch(() => {});
-  return { ok: true, savedCount: saved };
 }
 
 // --- message router --------------------------------------------------------
@@ -220,7 +340,15 @@ async function handle(message: RuntimeMessage, sender: chrome.runtime.MessageSen
   }
 }
 
-chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: RuntimeMessage & { target?: string }, sender, sendResponse) => {
+  // Messages addressed to the offscreen document are handled there.
+  if (message?.target === 'offscreen') return false;
+  // Progress relayed from the Gemini content-script loop: keep export state fresh.
+  if ((message as unknown as ExportProgress)?.type === 'EXPORT_PROGRESS') {
+    const p = message as unknown as ExportProgress;
+    setExportState({ done: p.done, total: p.total }).catch(() => {});
+    return false; // the popup consumes this directly; no response needed
+  }
   handle(message, sender)
     .then(sendResponse)
     .catch((e) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) }));

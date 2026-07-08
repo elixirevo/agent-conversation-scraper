@@ -1,5 +1,5 @@
 import { PROVIDER_LABELS, type ConversationRef, type Provider } from '../lib/schema.js';
-import type { SaveResult, ListResult, TabContext, ExportProgress, RuntimeMessage } from '../lib/messages.js';
+import type { SaveResult, ListResult, TabContext, ExportProgress, ExportState, RuntimeMessage } from '../lib/messages.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -7,28 +7,35 @@ async function getActiveTab(): Promise<chrome.tabs.Tab | undefined> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   return tab;
 }
-
 function send<T>(message: RuntimeMessage): Promise<T> {
   return chrome.runtime.sendMessage(message) as Promise<T>;
 }
-
 function setStatus(el: HTMLElement, text: string, kind: '' | 'ok' | 'err' = ''): void {
   el.textContent = text;
   el.className = 'status' + (kind ? ' ' + kind : '');
+}
+function setProgress(done: number, total: number): void {
+  $('progress').hidden = false;
+  ($('progress-bar') as HTMLDivElement).style.width = (total ? Math.round((done / total) * 100) : 0) + '%';
 }
 
 let activeTabId: number | undefined;
 let activePageUrl: string | undefined;
 let provider: Provider | null = null;
 let listItems: ConversationRef[] = [];
+let pollTimer: number | undefined;
 
-// --- tab switching ---------------------------------------------------------
+// --- tab switching (persisted so a reopened popup returns here) -------------
+function activateTab(name: string): void {
+  document.querySelectorAll<HTMLElement>('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+  document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+  $(`tab-${name}`).classList.add('active');
+}
 document.querySelectorAll<HTMLButtonElement>('.tab').forEach((btn) => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
-    document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
-    btn.classList.add('active');
-    $(`tab-${btn.dataset.tab}`).classList.add('active');
+    const name = btn.dataset.tab!;
+    activateTab(name);
+    chrome.storage.local.set({ lastTab: name });
   });
 });
 
@@ -48,7 +55,7 @@ async function init(): Promise<void> {
 
   if (!provider) {
     badge.textContent = 'unsupported';
-    setStatus($('current-hint'), 'This page is not a supported chat site.', '');
+    $('current-hint').textContent = 'This page is not a supported chat site.';
     return;
   }
   badge.textContent = PROVIDER_LABELS[provider];
@@ -58,6 +65,52 @@ async function init(): Promise<void> {
     : 'Open a specific conversation to save it.';
   ($('save-current') as HTMLButtonElement).disabled = !ctx.conversationId;
   ($('load-list') as HTMLButtonElement).disabled = false;
+
+  await restoreUi();
+}
+
+// Restore the last tab, any cached list, and in-flight/finished export state.
+async function restoreUi(): Promise<void> {
+  const { lastTab } = await chrome.storage.local.get('lastTab');
+  const { exportState, listCache } = await chrome.storage.session.get(['exportState', 'listCache']);
+
+  if (listCache?.provider === provider && Array.isArray(listCache.items)) {
+    listItems = listCache.items;
+    renderList();
+    $('list-controls').hidden = false;
+    setStatus($('bulk-status'), `${listItems.length} conversations found.`, 'ok');
+  }
+
+  const es = exportState as ExportState | undefined;
+  if (es && es.provider === provider && (es.running || es.finished)) {
+    activateTab('bulk');
+    setProgress(es.done, es.total);
+    if (es.running) {
+      setStatus($('bulk-status'), `Exporting… ${es.done}/${es.total}`);
+      startPolling();
+    } else {
+      setStatus($('bulk-status'), es.error ?? `Done — saved ${es.savedCount} of ${es.total}.`, es.error ? 'err' : 'ok');
+    }
+    return;
+  }
+  if (lastTab === 'bulk' || lastTab === 'current') activateTab(lastTab);
+}
+
+function startPolling(): void {
+  if (pollTimer) return;
+  pollTimer = setInterval(async () => {
+    const { exportState } = await chrome.storage.session.get('exportState');
+    const es = exportState as ExportState | undefined;
+    if (!es) return;
+    setProgress(es.done, es.total);
+    if (es.running) {
+      setStatus($('bulk-status'), `Exporting… ${es.done}/${es.total}`);
+    } else {
+      setStatus($('bulk-status'), es.error ?? `Done — saved ${es.savedCount} of ${es.total}.`, es.error ? 'err' : 'ok');
+      clearInterval(pollTimer);
+      pollTimer = undefined;
+    }
+  }, 500) as unknown as number;
 }
 
 // --- current conversation --------------------------------------------------
@@ -86,13 +139,13 @@ $('load-list').addEventListener('click', async () => {
     const res = await send<ListResult>({ type: 'LIST_CONVERSATIONS', provider, tabId: activeTabId });
     if (!res.ok || !res.items) {
       setStatus($('bulk-status'), res.error ?? 'Failed to load', 'err');
-      btn.disabled = false;
       return;
     }
     listItems = res.items;
     renderList();
     $('list-controls').hidden = false;
     setStatus($('bulk-status'), `${listItems.length} conversations found.`, 'ok');
+    chrome.storage.session.set({ listCache: { provider, items: listItems } });
   } catch (e) {
     setStatus($('bulk-status'), (e as Error).message, 'err');
   } finally {
@@ -126,9 +179,7 @@ function renderList(): void {
 
 $('select-all').addEventListener('change', (e) => {
   const checked = (e.target as HTMLInputElement).checked;
-  $('list')
-    .querySelectorAll<HTMLInputElement>('input[type=checkbox]')
-    .forEach((cb) => (cb.checked = checked));
+  $('list').querySelectorAll<HTMLInputElement>('input[type=checkbox]').forEach((cb) => (cb.checked = checked));
 });
 
 $('export-selected').addEventListener('click', async () => {
@@ -142,8 +193,9 @@ $('export-selected').addEventListener('click', async () => {
   }
   const btn = $<HTMLButtonElement>('export-selected');
   btn.disabled = true;
-  $('progress').hidden = false;
+  setProgress(0, ids.length);
   setStatus($('bulk-status'), `Exporting ${ids.length}…`);
+  startPolling(); // keeps status live even if this popup is closed & reopened
   try {
     const res = await send<SaveResult>({ type: 'EXPORT_SELECTED', provider, tabId: activeTabId, ids });
     if (res.ok) setStatus($('bulk-status'), `Done — saved ${res.savedCount ?? 0} of ${ids.length}.`, 'ok');
@@ -155,11 +207,11 @@ $('export-selected').addEventListener('click', async () => {
   }
 });
 
-// live progress from the service worker
+// live progress while the popup is open
 chrome.runtime.onMessage.addListener((msg: ExportProgress) => {
   if (msg?.type !== 'EXPORT_PROGRESS') return;
-  const pct = msg.total ? Math.round((msg.done / msg.total) * 100) : 0;
-  ($('progress-bar') as HTMLDivElement).style.width = pct + '%';
+  setProgress(msg.done, msg.total);
+  if (!msg.finished) setStatus($('bulk-status'), `Exporting… ${msg.done}/${msg.total}`);
 });
 
 $('open-options').addEventListener('click', (e) => {
