@@ -1,0 +1,17 @@
+{
+  "name": "agent-conversation-scraper",
+  "version": "0.1.0",
+  "description": "Chrome extension that scrapes your LLM chat conversations (Claude, ChatGPT, Gemini) and saves them to local JSON + Markdown files.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.268",
+    "typescript": "^5.4.0"
+  }
+}

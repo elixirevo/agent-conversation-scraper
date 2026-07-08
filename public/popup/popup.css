@@ -1,0 +1,76 @@
+:root {
+  --bg: #ffffff;
+  --fg: #1f2328;
+  --muted: #6b7280;
+  --border: #e5e7eb;
+  --accent: #4f46e5;
+  --accent-fg: #ffffff;
+  --ok: #16a34a;
+  --err: #dc2626;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1d22;
+    --fg: #e6e6e6;
+    --muted: #9aa0aa;
+    --border: #33363d;
+    --accent: #6366f1;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  width: 340px;
+  font: 13px/1.45 system-ui, -apple-system, sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+.wrap { padding: 12px 14px 10px; }
+
+header { display: flex; align-items: center; justify-content: space-between; }
+h1 { font-size: 14px; margin: 0; }
+.badge {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  background: var(--border); color: var(--muted);
+}
+.badge.on { background: var(--accent); color: var(--accent-fg); }
+
+.tabs { display: flex; gap: 6px; margin: 12px 0 10px; }
+.tab {
+  flex: 1; padding: 6px; border: 1px solid var(--border); background: transparent;
+  color: var(--muted); border-radius: 6px; cursor: pointer; font-size: 12px;
+}
+.tab.active { border-color: var(--accent); color: var(--fg); font-weight: 600; }
+
+.panel { display: none; }
+.panel.active { display: block; }
+
+.hint { color: var(--muted); margin: 0 0 10px; }
+
+button.primary {
+  width: 100%; padding: 9px 12px; border: none; border-radius: 8px;
+  background: var(--accent); color: var(--accent-fg); font-size: 13px; cursor: pointer;
+}
+button.primary:disabled { opacity: .5; cursor: not-allowed; }
+
+.status { min-height: 16px; margin: 8px 0 0; font-size: 12px; }
+.status.ok { color: var(--ok); }
+.status.err { color: var(--err); }
+
+.selectall { display: block; margin: 10px 0 6px; color: var(--muted); }
+.list {
+  max-height: 240px; overflow-y: auto; border: 1px solid var(--border);
+  border-radius: 8px; padding: 4px; margin-bottom: 10px;
+}
+.row { display: flex; gap: 8px; padding: 5px 6px; align-items: baseline; }
+.row:hover { background: rgba(127, 127, 127, .08); border-radius: 6px; }
+.row .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .date { color: var(--muted); font-size: 11px; }
+
+.progress { height: 6px; background: var(--border); border-radius: 999px; margin-top: 10px; overflow: hidden; }
+#progress-bar { height: 100%; width: 0%; background: var(--accent); transition: width .2s; }
+
+footer { margin-top: 12px; text-align: right; }
+footer a { color: var(--muted); font-size: 12px; text-decoration: none; }
+footer a:hover { color: var(--accent); }

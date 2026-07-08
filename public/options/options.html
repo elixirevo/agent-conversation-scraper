@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Conversation Scraper — Settings</title>
+    <style>
+      body { font: 14px/1.5 system-ui, sans-serif; max-width: 560px; margin: 32px auto; padding: 0 20px; color: #1f2328; }
+      @media (prefers-color-scheme: dark) { body { background: #1b1d22; color: #e6e6e6; } input, select { background: #23262c; color: inherit; border-color: #3a3d44; } }
+      h1 { font-size: 20px; }
+      fieldset { border: 1px solid #d0d0d0; border-radius: 10px; margin: 16px 0; padding: 14px 16px; }
+      legend { padding: 0 6px; font-weight: 600; }
+      label.row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+      label.row span { flex: 1; }
+      input[type="text"], input[type="number"] { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; }
+      input[type="text"] { width: 260px; }
+      input[type="number"] { width: 90px; }
+      button { padding: 9px 18px; border: none; border-radius: 8px; background: #4f46e5; color: #fff; font-size: 14px; cursor: pointer; }
+      .saved { color: #16a34a; margin-left: 12px; }
+      .note { color: #6b7280; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>Agent Conversation Scraper</h1>
+
+    <fieldset>
+      <legend>Storage</legend>
+      <label class="row"><span>Download subfolder</span><input type="text" id="folder" /></label>
+      <p class="note">Files are saved under this folder inside your browser's Downloads directory.</p>
+      <label class="row"><span>Save JSON (full fidelity)</span><input type="checkbox" id="saveJson" /></label>
+      <label class="row"><span>Save Markdown (readable)</span><input type="checkbox" id="saveMarkdown" /></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Providers</legend>
+      <label class="row"><span>ChatGPT</span><input type="checkbox" id="p-chatgpt" /></label>
+      <label class="row"><span>Claude</span><input type="checkbox" id="p-claude" /></label>
+      <label class="row"><span>Gemini</span><input type="checkbox" id="p-gemini" /></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Bulk export</legend>
+      <label class="row"><span>Delay between requests (ms)</span><input type="number" id="bulkDelayMs" min="0" step="100" /></label>
+      <p class="note">A higher delay is gentler on the server. Gemini does not support bulk export.</p>
+    </fieldset>
+
+    <button id="save">Save settings</button>
+    <span id="saved" class="saved" hidden>Saved ✓</span>
+
+    <script type="module" src="./options.js"></script>
+  </body>
+</html>

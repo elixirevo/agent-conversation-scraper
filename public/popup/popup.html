@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="./popup.css" />
+    <title>Agent Conversation Scraper</title>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <h1>Conversation Scraper</h1>
+        <span id="provider-badge" class="badge">…</span>
+      </header>
+
+      <nav class="tabs">
+        <button class="tab active" data-tab="current">Current</button>
+        <button class="tab" data-tab="bulk">Export all</button>
+      </nav>
+
+      <section id="tab-current" class="panel active">
+        <p class="hint" id="current-hint">Open a Claude, ChatGPT or Gemini conversation.</p>
+        <button id="save-current" class="primary" disabled>💾 Save this conversation</button>
+        <p id="current-status" class="status"></p>
+      </section>
+
+      <section id="tab-bulk" class="panel">
+        <button id="load-list" class="primary" disabled>List my conversations</button>
+        <div id="list-controls" hidden>
+          <label class="selectall"><input type="checkbox" id="select-all" /> Select all (<span id="count">0</span>)</label>
+          <div id="list" class="list"></div>
+          <button id="export-selected" class="primary">Export selected</button>
+          <div id="progress" class="progress" hidden><div id="progress-bar"></div></div>
+        </div>
+        <p id="bulk-status" class="status"></p>
+      </section>
+
+      <footer>
+        <a href="#" id="open-options">Settings</a>
+      </footer>
+    </div>
+    <script type="module" src="./popup.js"></script>
+  </body>
+</html>
