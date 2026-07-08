@@ -1,15 +1,15 @@
 import type { ProviderAdapter } from './types.js';
 
-// Gemini loads conversations through Google's obfuscated `batchexecute` RPC,
-// whose payloads are positional arrays with no stable schema. Reliable network
-// parsing isn't practical, so Gemini is handled purely via the DOM scraper in
-// the content script. Bulk export is therefore not supported here.
+// Gemini loads conversations through Google's `batchexecute` RPC (rpcid
+// "hNvQHb"). Single-save uses the DOM scraper; bulk export replays that RPC in
+// the background (no navigation) via the MAIN-world agent + lib/gemini-rpc.
+// See memory/gemini-rpc.md and lib/gemini-rpc.ts.
 
 export const gemini: ProviderAdapter = {
   id: 'gemini',
   needsAuthHeader: false,
-  // Bulk export is done by driving the sidebar in the content script, since the
-  // batchexecute RPC can't be parsed reliably.
+  // Bulk export replays the batchexecute RPC in the background (handled as a
+  // special case in the service worker); domBulk marks that non-REST path.
   supportsBulk: true,
   domBulk: true,
 

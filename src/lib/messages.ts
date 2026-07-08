@@ -36,10 +36,10 @@ export type TabMessage =
   | { type: 'SCRAPE_DOM' }
   // SW -> content: run a same-origin fetch (reuses the page's session cookies)
   | { type: 'FETCH_JSON'; url: string; headers?: Record<string, string> }
-  // SW -> content: collect the conversation list from the page's sidebar (Gemini)
-  | { type: 'DOM_LIST' }
-  // SW -> content: open + scrape each listed conversation in turn (Gemini)
-  | { type: 'DOM_SCRAPE_MANY'; ids: string[] };
+  // SW -> content: read the Gemini conversation list from the sidebar (no navigation)
+  | { type: 'GEMINI_LIST' }
+  // SW -> content: fetch one Gemini conversation via the batchexecute RPC (no navigation)
+  | { type: 'GEMINI_FETCH'; id: string };
 
 export interface SaveResult {
   ok: boolean;
@@ -80,10 +80,11 @@ export interface ScrapeDomResult {
   conversation?: Conversation;
 }
 
-export interface ScrapeManyResult {
+export interface GeminiFetchResult {
   ok: boolean;
   error?: string;
-  conversations?: Conversation[];
+  /** Raw batchexecute response text, parsed in the service worker. */
+  text?: string;
 }
 
 /** Persisted (chrome.storage.session) so the popup can restore in-flight state. */

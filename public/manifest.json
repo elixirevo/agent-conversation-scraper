@@ -31,6 +31,12 @@
       "world": "MAIN"
     },
     {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["page/gemini-agent.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    },
+    {
       "matches": [
         "https://chatgpt.com/*",
         "https://chat.openai.com/*",

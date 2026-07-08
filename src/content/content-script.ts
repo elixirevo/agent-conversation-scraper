@@ -12,7 +12,7 @@ import type {
   SaveResult,
   FetchJsonResult,
   ScrapeDomResult,
-  ScrapeManyResult,
+  GeminiFetchResult,
   ListResult,
 } from '../lib/messages.js';
 
@@ -103,17 +103,19 @@ chrome.runtime.onMessage.addListener((message: TabMessage, _sender, sendResponse
     return true; // async response
   }
 
-  if (message.type === 'DOM_LIST') {
-    geminiCollectList()
-      .then((items) => sendResponse({ ok: true, items } as ListResult))
-      .catch((e) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) } as ListResult));
-    return true; // async response
+  if (message.type === 'GEMINI_LIST') {
+    try {
+      sendResponse({ ok: true, items: geminiListFromDom() } as ListResult);
+    } catch (e) {
+      sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) } as ListResult);
+    }
+    return; // synchronous
   }
 
-  if (message.type === 'DOM_SCRAPE_MANY') {
-    geminiScrapeMany(message.ids)
-      .then((conversations) => sendResponse({ ok: true, conversations } as ScrapeManyResult))
-      .catch((e) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) } as ScrapeManyResult));
+  if (message.type === 'GEMINI_FETCH') {
+    geminiAgentFetch(message.id)
+      .then((r) => sendResponse(r))
+      .catch((e) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) } as GeminiFetchResult));
     return true; // async response
   }
   return undefined;
@@ -191,130 +193,52 @@ function scrapeCurrentConversation(): Conversation {
   };
 }
 
-// --- Gemini bulk export (DOM traversal) ------------------------------------
-// Gemini has no parseable API, so bulk export drives the sidebar: expand the
-// conversation list, then open + scrape each conversation. These selectors are
-// the most fragile part of the extension and may need tuning against the live UI.
-const GEMINI_ITEM_SELECTORS = [
-  '[data-test-id="conversation"]',
-  '.conversation-items-container [role="button"]',
-  'conversations-list [role="listitem"]',
-  '.conversation',
-];
-const GEMINI_SHOW_MORE_SELECTORS = ['[data-test-id="show-more-button"]', 'button[aria-label*="more" i]'];
+// --- Gemini bulk export (network RPC, no navigation) -----------------------
+// Gemini has no REST API, but its batchexecute RPC can be replayed in the
+// background. The MAIN-world agent (page/gemini-agent.ts) performs the
+// authenticated fetch using the page's session tokens; here we relay to it and
+// read the conversation list straight from the sidebar links.
+let geminiReqSeq = 0;
+const geminiPending = new Map<number, (r: GeminiFetchResult) => void>();
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-function geminiItemElements(): HTMLElement[] {
-  for (const sel of GEMINI_ITEM_SELECTORS) {
-    const els = Array.from(document.querySelectorAll<HTMLElement>(sel));
-    if (els.length) {
-      console.debug('[acs] gemini items via', JSON.stringify(sel), '=', els.length);
-      return els;
-    }
+window.addEventListener('message', (event) => {
+  if (event.source !== window) return;
+  const d = event.data as { __acs?: string; reqId?: number; ok?: boolean; text?: string; error?: string };
+  if (!d || d.__acs !== 'acs-gemini-res' || d.reqId == null) return;
+  const cb = geminiPending.get(d.reqId);
+  if (cb) {
+    geminiPending.delete(d.reqId);
+    cb({ ok: !!d.ok, text: d.text, error: d.error });
   }
-  return [];
+});
+
+function geminiAgentFetch(convId: string, timeoutMs = 25000): Promise<GeminiFetchResult> {
+  return new Promise((resolve) => {
+    const reqId = ++geminiReqSeq;
+    const timer = setTimeout(() => {
+      geminiPending.delete(reqId);
+      resolve({ ok: false, error: 'Gemini agent timed out' });
+    }, timeoutMs);
+    geminiPending.set(reqId, (r) => {
+      clearTimeout(timer);
+      resolve(r);
+    });
+    window.postMessage({ __acs: 'acs-gemini-req', reqId, convId }, location.origin);
+  });
 }
 
-async function geminiExpandSidebar(): Promise<void> {
-  for (let i = 0; i < 20; i++) {
-    let acted = false;
-    for (const sel of GEMINI_SHOW_MORE_SELECTORS) {
-      const btn = document.querySelector<HTMLElement>(sel);
-      if (btn) {
-        btn.click();
-        acted = true;
-      }
-    }
-    const before = geminiItemElements();
-    before[before.length - 1]?.scrollIntoView({ block: 'end' });
-    await sleep(500);
-    const after = geminiItemElements();
-    if (!acted && after.length === before.length) break; // nothing new loaded
-  }
-}
-
-function geminiTitleOf(el: HTMLElement): string {
-  const t = (el.getAttribute('aria-label') || el.innerText || el.textContent || '').trim();
-  return t.replace(/\s+/g, ' ').slice(0, 200) || 'Gemini conversation';
-}
-
-async function geminiCollectList(): Promise<ConversationRef[]> {
-  if (detectProvider() !== 'gemini') throw new Error('Not a Gemini tab');
-  await geminiExpandSidebar();
-  const els = geminiItemElements();
-  console.debug('[acs] gemini list:', els.length, 'sidebar items');
-  if (!els.length) throw new Error('Could not find the Gemini conversation list (selectors may need updating).');
-  return els.map((el, i) => ({
-    provider: 'gemini' as Provider,
-    conversationId: `gem-${i}`, // positional; resolved to the real id after opening
-    title: geminiTitleOf(el),
-  }));
-}
-
-function geminiConversationReady(): boolean {
-  return (
-    document.querySelector('user-query, model-response, .query-text, .model-response-text, message-content') != null
-  );
-}
-
-async function geminiWaitForConversation(): Promise<void> {
-  for (let i = 0; i < 24; i++) {
-    if (geminiConversationReady()) {
-      await sleep(500); // let render/stream settle
-      return;
-    }
-    await sleep(250);
-  }
-}
-
-async function geminiScrapeMany(ids: string[]): Promise<Conversation[]> {
-  if (detectProvider() !== 'gemini') throw new Error('Not a Gemini tab');
-  await geminiExpandSidebar();
-  const snapshot = geminiItemElements(); // stable element refs for this run
-  const wanted = ids
-    .map((id) => Number(id.replace(/^gem-/, '')))
-    .filter((i) => Number.isInteger(i) && snapshot[i]);
-  console.debug('[acs] gemini export: requested', ids.length, '-> resolved', wanted.length, 'items');
-
-  const out: Conversation[] = [];
-  let done = 0;
-  let empty = 0;
-  for (const index of wanted) {
-    const el = snapshot[index];
-    const fallbackTitle = geminiTitleOf(el);
-    try {
-      el.scrollIntoView({ block: 'center' });
-      // The list item itself may be a wrapper; prefer an inner link/button.
-      const clickable = (el.querySelector('a, [role="button"], button') as HTMLElement | null) ?? el;
-      clickable.click();
-      await geminiWaitForConversation();
-      const messages = scrapeGemini();
-      if (messages.length) {
-        const domTitle = pageTitle('gemini');
-        out.push({
-          provider: 'gemini',
-          conversationId: conversationId('gemini') || `dom-${Date.now()}-${index}`,
-          title: domTitle !== 'Untitled conversation' ? domTitle : fallbackTitle,
-          url: location.href,
-          messages,
-          scrapedAt: new Date().toISOString(),
-          source: 'dom',
-        });
-      } else {
-        empty++;
-        console.warn('[acs] gemini export: 0 messages for item', index, JSON.stringify(fallbackTitle));
-      }
-    } catch (e) {
-      console.warn('[acs] gemini export: error on item', index, (e as Error)?.message ?? e);
-    }
-    done++;
-    safeSendMessage({ type: 'EXPORT_PROGRESS', done, total: wanted.length });
-    await sleep(300);
-  }
-  console.info('[acs] gemini export: scraped', out.length, 'of', wanted.length, `(${empty} empty)`);
+function geminiListFromDom(): ConversationRef[] {
+  const out: ConversationRef[] = [];
+  const seen = new Set<string>();
+  document.querySelectorAll<HTMLAnchorElement>('a[href^="/app/"]').forEach((a) => {
+    const m = (a.getAttribute('href') || '').match(/\/app\/([0-9a-f]{10,})/);
+    if (!m || seen.has(m[1])) return;
+    seen.add(m[1]);
+    const title = (a.innerText || a.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 200);
+    out.push({ provider: 'gemini', conversationId: m[1], title: title || 'Gemini conversation' });
+  });
+  if (out.length === 0) throw new Error('No Gemini conversations found in the sidebar.');
+  console.debug('[acs] gemini list:', out.length, 'conversations');
   return out;
 }
 

@@ -20,7 +20,7 @@ function copyStatic() {
 // These run as classic (non-module) content scripts. tsc marks any file with
 // erased type-only imports as a module by appending `export {};`, which is a
 // syntax error in a classic script — strip it so the scripts load.
-const CLASSIC_SCRIPTS = ['page/interceptor.js', 'content/content-script.js'];
+const CLASSIC_SCRIPTS = ['page/interceptor.js', 'page/gemini-agent.js', 'content/content-script.js'];
 function stripModuleMarkers() {
   for (const rel of CLASSIC_SCRIPTS) {
     const file = join(root, 'dist', rel);

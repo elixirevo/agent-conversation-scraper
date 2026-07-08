@@ -4,6 +4,7 @@ import type { Conversation, ConversationRef, Provider } from '../lib/schema.js';
 import { conversationEntries, downloadIndividual, startDownload } from '../lib/download.js';
 import { makeZip, bytesToBase64, type ZipEntry } from '../lib/zip.js';
 import { buildFilename, isoDate } from '../lib/slug.js';
+import { parseGeminiConversation } from '../lib/gemini-rpc.js';
 import { markSaved } from '../lib/saved-index.js';
 import { getSettings, type Settings } from '../lib/settings.js';
 import type {
@@ -14,7 +15,7 @@ import type {
   TabContext,
   FetchJsonResult,
   ScrapeDomResult,
-  ScrapeManyResult,
+  GeminiFetchResult,
   ExportState,
   ExportProgress,
 } from '../lib/messages.js';
@@ -233,11 +234,10 @@ async function listConversations(provider: Provider, tabId: number): Promise<Lis
   const adapter = adapterById(provider);
   if (!adapter?.supportsBulk) return { ok: false, error: `Bulk export is not supported for ${provider}` };
 
-  // Gemini: gather the list from the page's sidebar.
+  // Gemini: read the list straight from the sidebar (no navigation).
   if (adapter.domBulk) {
     try {
-      const res = await sendToTab<ListResult>(tabId, { type: 'DOM_LIST' });
-      return res;
+      return await sendToTab<ListResult>(tabId, { type: 'GEMINI_LIST' });
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
@@ -290,24 +290,38 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
 
   try {
     if (adapter.domBulk) {
-      // Gemini: the content script opens + scrapes each conversation and
-      // streams EXPORT_PROGRESS as it goes; it returns them all at the end.
-      const res = await sendToTab<ScrapeManyResult>(tabId, { type: 'DOM_SCRAPE_MANY', ids });
-      if (!res.ok) {
-        await endExport(0, ids.length, res.error);
-        return { ok: false, error: res.error ?? 'DOM export failed' };
-      }
-      console.info('[acs] export(gemini): received', res.conversations?.length ?? 0, 'of', ids.length, 'requested');
-      for (const conv of res.conversations ?? []) {
-        if (conv?.messages?.length) {
-          convs.push(conv);
-          await markSaved(conv);
-          saved++;
-        } else {
-          empty++;
+      // Gemini: fetch each conversation via the batchexecute RPC in the
+      // background (content script -> MAIN-world agent). No navigation.
+      const listRes = await sendToTab<ListResult>(tabId, { type: 'GEMINI_LIST' }).catch(() => null);
+      const titleById = new Map((listRes?.items ?? []).map((r) => [r.conversationId, r.title]));
+      let done = 0;
+      for (const id of ids) {
+        try {
+          const r = await sendToTab<GeminiFetchResult>(tabId, { type: 'GEMINI_FETCH', id });
+          if (!r.ok || !r.text) throw new Error(r.error ?? 'fetch failed');
+          const conv = parseGeminiConversation(r.text, {
+            id,
+            title: titleById.get(id) ?? 'Gemini conversation',
+            url: adapter.pageUrlFor(id),
+          });
+          if (conv && conv.messages.length > 0) {
+            convs.push(conv);
+            await markSaved(conv);
+            saved++;
+          } else {
+            empty++;
+            console.warn('[acs] export(gemini): empty/unparsed', id);
+          }
+        } catch (e) {
+          failed++;
+          const msg = (e as Error)?.message ?? String(e);
+          if (errors.length < 3) errors.push(msg);
+          console.warn('[acs] export(gemini): failed', id, msg);
         }
+        done++;
+        await reportProgress(done, ids.length, saved);
+        if (done < ids.length) await delay(settings.bulkDelayMs);
       }
-      failed = Math.max(0, ids.length - saved - empty);
     } else {
       const tab = await chrome.tabs.get(tabId);
       if (!tab.url) return { ok: false, error: 'Could not read the active tab URL' };
