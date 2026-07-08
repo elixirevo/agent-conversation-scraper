@@ -46,19 +46,38 @@ function pageTitle(provider: Provider): string {
   return raw.replace(suffix[provider], '').trim() || 'Untitled conversation';
 }
 
+// After the extension is reloaded/updated, already-injected content scripts
+// become orphaned and their chrome.* calls throw "Extension context
+// invalidated". Guard every proactive message send.
+function extensionAlive(): boolean {
+  try {
+    return !!chrome.runtime?.id;
+  } catch {
+    return false;
+  }
+}
+function safeSendMessage(message: unknown): void {
+  if (!extensionAlive()) return;
+  try {
+    const p = chrome.runtime.sendMessage(message as RuntimeMessage);
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {
+    /* orphaned content script — ignore */
+  }
+}
+
 // --- 1. bridge: interceptor -> service worker ------------------------------
 window.addEventListener('message', (event) => {
   if (event.source !== window) return;
   const data = event.data as { __acs?: string; kind?: string; url?: string; body?: unknown; authToken?: string };
   if (!data || data.__acs !== WINDOW_TAG) return;
-  const message: RuntimeMessage = {
+  safeSendMessage({
     type: 'CAPTURE',
     url: data.url ?? '',
     body: data.body,
     authToken: data.authToken,
     origin: location.origin,
-  };
-  chrome.runtime.sendMessage(message).catch(() => {});
+  } satisfies RuntimeMessage);
 });
 
 // --- 2 & 3. requests from the service worker -------------------------------
@@ -266,7 +285,7 @@ async function geminiScrapeMany(ids: string[]): Promise<Conversation[]> {
       /* skip this one */
     }
     done++;
-    chrome.runtime.sendMessage({ type: 'EXPORT_PROGRESS', done, total: wanted.length }).catch(() => {});
+    safeSendMessage({ type: 'EXPORT_PROGRESS', done, total: wanted.length });
     await sleep(300);
   }
   return out;
@@ -316,16 +335,28 @@ function ensureButton(): void {
     boxShadow: '0 2px 10px rgba(0,0,0,.3)',
   });
   btn.addEventListener('click', () => {
+    const reset = () => {
+      btn.disabled = false;
+      btn.textContent = '💾 Save';
+    };
+    if (!extensionAlive()) {
+      showToast('Extension was reloaded — refresh the page.', false);
+      return;
+    }
     btn.disabled = true;
     btn.textContent = '⏳ Saving…';
     const msg: RuntimeMessage = { type: 'SAVE_CURRENT', pageUrl: location.href };
-    chrome.runtime.sendMessage(msg, (res: SaveResult) => {
-      btn.disabled = false;
-      btn.textContent = '💾 Save';
-      if (chrome.runtime.lastError) showToast('Save failed: ' + chrome.runtime.lastError.message, false);
-      else if (res?.ok) showToast(`Saved: ${res.title ?? 'conversation'}`, true);
-      else showToast('Save failed: ' + (res?.error ?? 'unknown error'), false);
-    });
+    try {
+      chrome.runtime.sendMessage(msg, (res: SaveResult) => {
+        reset();
+        if (chrome.runtime.lastError) showToast('Save failed: ' + chrome.runtime.lastError.message, false);
+        else if (res?.ok) showToast(`Saved: ${res.title ?? 'conversation'}`, true);
+        else showToast('Save failed: ' + (res?.error ?? 'unknown error'), false);
+      });
+    } catch {
+      reset();
+      showToast('Extension was reloaded — refresh the page.', false);
+    }
   });
   document.body.appendChild(btn);
 }
@@ -335,5 +366,13 @@ if (document.readyState === 'loading') {
 } else {
   ensureButton();
 }
-// SPA navigations replace the DOM; keep the button present.
-setInterval(ensureButton, 2000);
+// SPA navigations replace the DOM; keep the button present. Stop once the
+// extension is reloaded (this content script is then orphaned).
+const buttonInterval = setInterval(() => {
+  if (!extensionAlive()) {
+    clearInterval(buttonInterval);
+    document.getElementById(BTN_ID)?.remove();
+    return;
+  }
+  ensureButton();
+}, 2000);

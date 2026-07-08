@@ -24,8 +24,7 @@
       "matches": [
         "https://chatgpt.com/*",
         "https://chat.openai.com/*",
-        "https://claude.ai/*",
-        "https://gemini.google.com/*"
+        "https://claude.ai/*"
       ],
       "js": ["page/interceptor.js"],
       "run_at": "document_start",
