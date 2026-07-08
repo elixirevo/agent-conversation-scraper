@@ -47,6 +47,10 @@ export interface SaveResult {
   conversationId?: string;
   title?: string;
   savedCount?: number;
+  /** Bulk export: how many items failed to fetch/parse. */
+  failedCount?: number;
+  /** Bulk export: short human-readable breakdown, e.g. "3 failed, 2 empty". */
+  note?: string;
 }
 
 export interface TabContext {

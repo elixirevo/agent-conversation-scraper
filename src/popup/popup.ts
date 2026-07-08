@@ -198,8 +198,15 @@ $('export-selected').addEventListener('click', async () => {
   startPolling(); // keeps status live even if this popup is closed & reopened
   try {
     const res = await send<SaveResult>({ type: 'EXPORT_SELECTED', provider, tabId: activeTabId, ids });
-    if (res.ok) setStatus($('bulk-status'), `Done — saved ${res.savedCount ?? 0} of ${ids.length}.`, 'ok');
-    else setStatus($('bulk-status'), res.error ?? 'Failed', 'err');
+    if (res.ok) {
+      const savedN = res.savedCount ?? 0;
+      let msg = `Done — saved ${savedN} of ${ids.length}.`;
+      if (res.note) msg += ` (${res.note})`;
+      if (savedN === 0 && res.error) msg += ` ${res.error}`;
+      setStatus($('bulk-status'), msg, savedN > 0 ? 'ok' : 'err');
+    } else {
+      setStatus($('bulk-status'), res.error ?? 'Failed', 'err');
+    }
   } catch (e) {
     setStatus($('bulk-status'), (e as Error).message, 'err');
   } finally {

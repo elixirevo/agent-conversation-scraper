@@ -4,7 +4,7 @@ import type { Conversation, ConversationRef, Provider } from '../lib/schema.js';
 import { conversationEntries, downloadIndividual, startDownload } from '../lib/download.js';
 import { makeZip, bytesToBase64, type ZipEntry } from '../lib/zip.js';
 import { buildFilename, isoDate } from '../lib/slug.js';
-import { markSaved, isUnchanged } from '../lib/saved-index.js';
+import { markSaved } from '../lib/saved-index.js';
 import { getSettings, type Settings } from '../lib/settings.js';
 import type {
   RuntimeMessage,
@@ -260,10 +260,15 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
   const settings = await getSettings();
   await beginExport(provider, ids.length);
 
-  try {
-    const convs: Conversation[] = [];
-    let saved = 0;
+  // Explicit "export selected" downloads everything the user picked. We do NOT
+  // skip already-saved conversations here (that silently produced "saved 0").
+  const convs: Conversation[] = [];
+  let saved = 0;
+  let failed = 0;
+  let empty = 0;
+  const errors: string[] = [];
 
+  try {
     if (adapter.domBulk) {
       // Gemini: the content script opens + scrapes each conversation and
       // streams EXPORT_PROGRESS as it goes; it returns them all at the end.
@@ -273,12 +278,15 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
         return { ok: false, error: res.error ?? 'DOM export failed' };
       }
       for (const conv of res.conversations ?? []) {
-        if (conv?.messages?.length && !(await isUnchanged(conv))) {
+        if (conv?.messages?.length) {
           convs.push(conv);
           await markSaved(conv);
           saved++;
+        } else {
+          empty++;
         }
       }
+      failed = Math.max(0, ids.length - saved - empty);
     } else {
       const tab = await chrome.tabs.get(tabId);
       if (!tab.url) return { ok: false, error: 'Could not read the active tab URL' };
@@ -289,18 +297,28 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
       for (const id of ids) {
         try {
           const path = adapter.conversationApiUrl?.(id, ctx);
-          if (!path) throw new Error('No conversation API URL');
-          const conv = adapter.parseConversation(await fetchViaTab(tabId, origin, path, headers), {
-            ...ctx,
-            pageUrl: adapter.pageUrlFor(id),
-          });
-          if (conv?.messages.length && !(await isUnchanged(conv))) {
+          if (!path) throw new Error('No conversation API URL (missing org id?)');
+          const body = await fetchViaTab(tabId, origin, path, headers);
+          const conv = adapter.parseConversation(body, { ...ctx, pageUrl: adapter.pageUrlFor(id) });
+          if (conv && conv.messages.length > 0) {
             convs.push(conv);
             await markSaved(conv);
             saved++;
+          } else {
+            empty++;
+            console.warn(
+              '[acs] export: empty/unparsed conversation',
+              id,
+              conv ? '(0 messages)' : '(parse returned null)',
+              'body keys:',
+              body && typeof body === 'object' ? Object.keys(body as object).slice(0, 8) : typeof body,
+            );
           }
-        } catch {
-          /* keep going */
+        } catch (e) {
+          failed++;
+          const msg = (e as Error)?.message ?? String(e);
+          if (errors.length < 3) errors.push(msg);
+          console.warn('[acs] export: failed to fetch/parse', id, msg);
         }
         done++;
         await reportProgress(done, ids.length, saved);
@@ -309,10 +327,21 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
     }
 
     await finalizeExport(convs, settings, provider);
-    await endExport(saved, ids.length);
-    return { ok: true, savedCount: saved };
+
+    const parts: string[] = [];
+    if (failed) parts.push(`${failed} failed`);
+    if (empty) parts.push(`${empty} empty`);
+    const note = parts.join(', ') || undefined;
+    const hint =
+      saved === 0
+        ? errors[0] ??
+          (empty ? 'Conversations came back empty/unparseable — see the service worker console.' : undefined)
+        : undefined;
+
+    await endExport(saved, ids.length, hint);
+    return { ok: true, savedCount: saved, failedCount: failed, note, error: hint };
   } catch (e) {
-    await endExport(0, ids.length, (e as Error).message);
+    await endExport(saved, ids.length, (e as Error).message);
     return { ok: false, error: (e as Error).message };
   }
 }
