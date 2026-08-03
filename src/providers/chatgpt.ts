@@ -67,6 +67,17 @@ function extractAttachments(msg: Record<string, any>): Attachment[] | undefined 
     out.push({ name: a.name || a.id, kind: a.mimeType || a.mime_type, assetId: a.id });
   }
 
+  // Files written by the code interpreter are offered as `sandbox:` links in
+  // the reply text; the bytes are fetched later via the interpreter endpoint.
+  const text = (msg.content?.parts ?? []).filter((p: unknown) => typeof p === 'string').join('\n');
+  const seenPaths = new Set<string>();
+  for (const m of text.matchAll(/\[([^\]]*)\]\(sandbox:([^)\s]+)\)/g)) {
+    const path = m[2];
+    if (seenPaths.has(path)) continue;
+    seenPaths.add(path);
+    out.push({ name: path.split('/').pop() || m[1] || 'file', sandboxPath: path, messageId: msg.id });
+  }
+
   // Canvas documents (canmore) carry their content inline.
   if (typeof msg.recipient === 'string' && msg.recipient.startsWith('canmore.')) {
     const raw = (msg.content?.parts ?? []).find((p: unknown) => typeof p === 'string');

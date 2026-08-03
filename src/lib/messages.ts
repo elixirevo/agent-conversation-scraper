@@ -41,7 +41,17 @@ export type TabMessage =
   // SW -> content: fetch one Gemini conversation via the batchexecute RPC (no navigation)
   | { type: 'GEMINI_FETCH'; id: string }
   // SW -> content: download an attachment's bytes (same-origin session reused)
-  | { type: 'FETCH_ASSET'; url?: string; assetId?: string; headers?: Record<string, string>; maxBytes: number };
+  | {
+      type: 'FETCH_ASSET';
+      url?: string;
+      assetId?: string;
+      /** ChatGPT sandbox output; needs conversationId + messageId to resolve. */
+      sandboxPath?: string;
+      conversationId?: string;
+      messageId?: string;
+      headers?: Record<string, string>;
+      maxBytes: number;
+    };
 
 export interface SaveResult {
   ok: boolean;

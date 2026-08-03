@@ -141,22 +141,47 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-async function resolveChatGptAsset(
-  assetId: string,
+interface ChatGptFileInfo {
+  download_url?: string;
+  file_name?: string;
+  metadata?: { name?: string };
+}
+
+async function resolveChatGptEndpoint(
+  path: string,
   headers: Record<string, string>,
 ): Promise<{ url?: string; name?: string }> {
-  const res = await fetch(`/backend-api/files/${encodeURIComponent(assetId)}/download`, {
-    credentials: 'include',
-    headers,
-  });
+  const res = await fetch(path, { credentials: 'include', headers });
   if (!res.ok) throw new Error(`file lookup HTTP ${res.status}`);
-  const json = (await res.json()) as { download_url?: string; file_name?: string; metadata?: { name?: string } };
+  const json = (await res.json()) as ChatGptFileInfo;
   return { url: json.download_url, name: json.file_name ?? json.metadata?.name };
+}
+
+/** Stored-file id -> signed URL. */
+function resolveChatGptAsset(assetId: string, headers: Record<string, string>) {
+  return resolveChatGptEndpoint(`/backend-api/files/${encodeURIComponent(assetId)}/download`, headers);
+}
+
+/** Code-interpreter output path (e.g. /mnt/data/report.md) -> signed URL. */
+function resolveChatGptSandbox(
+  conversationId: string,
+  messageId: string,
+  sandboxPath: string,
+  headers: Record<string, string>,
+) {
+  const query = `message_id=${encodeURIComponent(messageId)}&sandbox_path=${encodeURIComponent(sandboxPath)}`;
+  return resolveChatGptEndpoint(
+    `/backend-api/conversation/${encodeURIComponent(conversationId)}/interpreter/download?${query}`,
+    headers,
+  );
 }
 
 async function fetchAsset(req: {
   url?: string;
   assetId?: string;
+  sandboxPath?: string;
+  conversationId?: string;
+  messageId?: string;
   headers?: Record<string, string>;
   maxBytes: number;
 }): Promise<FetchAssetResult> {
@@ -168,6 +193,11 @@ async function fetchAsset(req: {
     const resolved = await resolveChatGptAsset(req.assetId, headers);
     url = resolved.url ?? url;
     name = resolved.name;
+  } else if (req.sandboxPath) {
+    if (!req.conversationId || !req.messageId) return { ok: false, error: 'sandbox file needs conversation context' };
+    const resolved = await resolveChatGptSandbox(req.conversationId, req.messageId, req.sandboxPath, headers);
+    url = resolved.url ?? url;
+    name = resolved.name ?? req.sandboxPath.split('/').pop();
   }
   if (!url) return { ok: false, error: 'no asset URL' };
 

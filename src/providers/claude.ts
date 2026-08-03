@@ -56,6 +56,33 @@ function extractAttachments(cm: any): Message['attachments'] {
     }
   }
 
+  // Files Claude writes during the session (`create_file`) and offers as
+  // download links (`present_files`). The content is inline on create_file —
+  // there is no download endpoint for the presented resource — so pair them by
+  // basename to recover the display name and mime type.
+  const presented = new Map<string, { name?: string; mime?: string }>();
+  for (const block of cm.content ?? []) {
+    if (block?.type !== 'tool_result' || block?.name !== 'present_files') continue;
+    for (const entry of block.content ?? []) {
+      if (entry?.type !== 'local_resource' || typeof entry.file_path !== 'string') continue;
+      const base = entry.file_path.split('/').pop();
+      if (base) presented.set(base, { name: entry.name, mime: entry.mime_type });
+    }
+  }
+  for (const block of cm.content ?? []) {
+    if (block?.type !== 'tool_use' || block?.name !== 'create_file') continue;
+    const input = block.input ?? {};
+    if (typeof input.file_text !== 'string' || !input.file_text.trim()) continue;
+    const base = typeof input.path === 'string' ? input.path.split('/').pop() : undefined;
+    const meta = base ? presented.get(base) : undefined;
+    out.push({
+      // Prefer the created path's basename: it carries the real extension.
+      name: base || meta?.name || 'file',
+      kind: meta?.mime || 'text/plain',
+      content: input.file_text,
+    });
+  }
+
   return out.length ? out : undefined;
 }
 

@@ -13,6 +13,10 @@ export interface Attachment {
   url?: string;
   /** ChatGPT file-service pointer id (e.g. "file-ABC"), resolved before download. */
   assetId?: string;
+  /** ChatGPT code-interpreter output path (e.g. "/mnt/data/report.md"). */
+  sandboxPath?: string;
+  /** Message that produced the file — required to resolve a sandboxPath. */
+  messageId?: string;
   /** Language hint for code artifacts, used to pick a file extension. */
   language?: string;
   /** Inline textual content (artifacts, canvas docs, extracted upload text). */

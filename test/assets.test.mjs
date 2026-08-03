@@ -118,6 +118,42 @@ test('naming: a full storage path collapses to its basename', () => {
   assert.equal(safeFileName(''), 'file');
 });
 
+test('chatgpt: picks up sandbox: download links from the reply text', () => {
+  const body = {
+    conversation_id: 'c1', title: 'T', current_node: 'n1',
+    mapping: { n1: { id: 'n1', parent: null, children: [], message: {
+      id: 'msg-9', author: { role: 'assistant' },
+      content: { content_type: 'text', parts: [
+        'Here you go:\n\n[정리 MD 파일](sandbox:/mnt/data/guide.md) and [again](sandbox:/mnt/data/guide.md)\n[data](sandbox:/mnt/data/rows.csv)',
+      ] },
+    } } },
+  };
+  const atts = chatgpt.parseConversation(body, CTX).messages[0].attachments;
+  assert.equal(atts.length, 2); // duplicate link collapsed
+  assert.deepEqual(atts.map((a) => a.name), ['guide.md', 'rows.csv']);
+  assert.equal(atts[0].sandboxPath, '/mnt/data/guide.md');
+  assert.equal(atts[0].messageId, 'msg-9'); // needed to resolve the download
+});
+
+test('claude: saves files made with create_file, named/typed via present_files', () => {
+  const body = {
+    uuid: 'u', name: 'C',
+    chat_messages: [{ uuid: 'm', sender: 'assistant', content: [
+      { type: 'tool_use', name: 'create_file', input: { path: '/home/claude/llm_wiki.md', file_text: '# Wiki\nbody' } },
+      { type: 'tool_result', name: 'present_files', content: [
+        { type: 'local_resource', file_path: '/mnt/user-data/outputs/llm_wiki.md', name: 'llm wiki', mime_type: 'text/markdown' },
+      ] },
+      { type: 'tool_use', name: 'create_file', input: { path: '/home/claude/empty.md', file_text: '   ' } },
+    ] }],
+  };
+  const atts = claude.parseConversation(body, { pageUrl: 'https://claude.ai/chat/u', origin: 'https://claude.ai' })
+    .messages[0].attachments;
+  assert.equal(atts.length, 1); // blank file skipped
+  assert.equal(atts[0].name, 'llm_wiki.md'); // basename keeps the real extension
+  assert.equal(atts[0].kind, 'text/markdown'); // mime from present_files
+  assert.equal(atts[0].content, '# Wiki\nbody'); // content is inline, no download
+});
+
 test('chatgpt: accepts both file_ and file- asset id shapes', () => {
   const mk = (pointer) => ({
     conversation_id: 'c', title: 'T', current_node: 'n1',

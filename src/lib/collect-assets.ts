@@ -46,13 +46,16 @@ export async function collectAssets(
         continue;
       }
 
-      // 2. Remote bytes (uploads, generated images).
-      if (!att.url && !att.assetId) continue;
+      // 2. Remote bytes (uploads, generated images, interpreter outputs).
+      if (!att.url && !att.assetId && !att.sandboxPath) continue;
       try {
         const res = await fetchViaTab({
           type: 'FETCH_ASSET',
           url: att.url,
           assetId: att.assetId,
+          sandboxPath: att.sandboxPath,
+          conversationId: conv.conversationId,
+          messageId: att.messageId ?? message.id,
           headers: authHeaders,
           maxBytes,
         });
