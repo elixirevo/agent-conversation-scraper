@@ -9,6 +9,9 @@ A Chrome extension (Manifest V3) that saves your **Claude**, **ChatGPT**, and
   export a selected subset.
 - **One file, not dozens** — output is bundled into a single `.zip` (a whole
   bulk export becomes one archive). Can be turned off in Settings.
+- **File artifacts too** — uploads, generated images, and artifact/canvas
+  documents are saved into a `<conversation>_files/` folder and linked from the
+  Markdown (images are embedded). Size-capped and toggleable in Settings.
 - **Hybrid extraction** — it prefers each site's internal API responses
   (clean, structured) and falls back to scraping the rendered DOM when needed.
 - **Local only** — files go straight to your browser's Downloads folder via
@@ -25,6 +28,23 @@ A Chrome extension (Manifest V3) that saves your **Claude**, **ChatGPT**, and
 | UI | `src/popup/*`, `src/options/*` | Save / export UI and settings. |
 
 Everything is normalized to the common model in `src/lib/schema.ts`.
+
+### File artifacts
+
+Each provider adapter records artifacts as message `attachments`; the service
+worker then materializes them via `src/lib/collect-assets.ts`.
+
+| Source | ChatGPT | Claude | Gemini |
+| --- | --- | --- | --- |
+| Uploads | `metadata.attachments` → file id | `attachments` (text inlined) | URL scan |
+| Generated images | `image_asset_pointer` / tool results | `files[]` URLs | URL scan of the model turn |
+| Documents | canvas (`canmore`) textdocs | `artifacts` tool_use blocks | — |
+
+Inline content (artifacts, canvas, extracted upload text) is written straight to
+a file. Remote bytes are downloaded **in the page** so the user's session is
+reused: ChatGPT ids are exchanged at `/backend-api/files/{id}/download` for a
+signed same-origin URL that requires credentials; cross-origin CDN links are
+tried without credentials first, then with.
 
 ## Build & install
 

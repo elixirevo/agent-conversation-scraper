@@ -1,4 +1,5 @@
-import type { Conversation, Message } from './schema.js';
+import type { Attachment, Conversation, Message } from './schema.js';
+import { looksLikeAssetUrl } from './assets.js';
 
 // Parses Google's `batchexecute` RPC responses used by gemini.google.com to
 // load a conversation (rpcid "hNvQHb"). See memory/gemini-rpc.md for the full
@@ -73,6 +74,23 @@ function findModelName(node: unknown): string | undefined {
   return found;
 }
 
+/**
+ * Gemini's payload has no stable field for generated/uploaded media, so we
+ * scan the turn for asset-shaped URLs. Skips the `card_content` marker URLs
+ * that prefix some text responses.
+ */
+function collectAssets(node: unknown, label: string): Attachment[] | undefined {
+  const urls = new Set<string>();
+  (function walk(v: unknown) {
+    if (typeof v === 'string') {
+      if (v.includes('googleusercontent.com/card_content/')) return;
+      if (looksLikeAssetUrl(v)) urls.add(v);
+    } else if (Array.isArray(v)) v.forEach(walk);
+  })(node);
+  if (urls.size === 0) return undefined;
+  return Array.from(urls).map((url, i) => ({ name: `${label}-${i + 1}`, kind: 'image', url }));
+}
+
 export interface GeminiMeta {
   id: string;
   title: string;
@@ -91,8 +109,12 @@ export function parseGeminiConversation(text: string, meta: GeminiMeta): Convers
   for (const t of turns as any[]) {
     const userText = asString(t?.[2]?.[0]?.[0]);
     const modelText = cleanModelText(asString(t?.[3]?.[0]?.[0]?.[1]?.[0]));
-    if (userText) messages.push({ role: 'user', content: userText });
-    if (modelText) messages.push({ role: 'assistant', content: modelText, model });
+    const userAssets = collectAssets(t?.[2], 'upload');
+    const modelAssets = collectAssets(t?.[3], 'generated');
+    if (userText || userAssets) messages.push({ role: 'user', content: userText, attachments: userAssets });
+    if (modelText || modelAssets) {
+      messages.push({ role: 'assistant', content: modelText, model, attachments: modelAssets });
+    }
     if (!model) model = findModelName(t?.[3]);
   }
   if (messages.length === 0) return null;

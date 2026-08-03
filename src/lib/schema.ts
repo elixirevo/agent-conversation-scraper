@@ -9,9 +9,16 @@ export interface Attachment {
   name?: string;
   /** mime type, or a coarse kind like 'image' | 'file' | 'code'. */
   kind?: string;
+  /** Remote URL to download the bytes from (absolute, or same-origin path). */
   url?: string;
-  /** inline textual content, when available. */
+  /** ChatGPT file-service pointer id (e.g. "file-ABC"), resolved before download. */
+  assetId?: string;
+  /** Language hint for code artifacts, used to pick a file extension. */
+  language?: string;
+  /** Inline textual content (artifacts, canvas docs, extracted upload text). */
   content?: string;
+  /** Where the file was written inside the archive, once saved. */
+  savedPath?: string;
 }
 
 export interface Message {

@@ -30,6 +30,11 @@ export function conversationEntries(c: Conversation, settings: Settings): ZipEnt
   return entries;
 }
 
+/** Non-zip path: download one asset entry as its own file. */
+export async function downloadEntry(entry: ZipEntry, settings: Settings, toBase64: (b: Uint8Array) => string): Promise<void> {
+  await startDownload(`data:application/octet-stream;base64,${toBase64(entry.data)}`, `${settings.folder}/${entry.name}`);
+}
+
 /** Non-zip path: download the JSON/Markdown of one conversation as separate files. */
 export async function downloadIndividual(c: Conversation, settings: Settings): Promise<void> {
   const base = `${settings.folder}/${buildFilename(c)}`;

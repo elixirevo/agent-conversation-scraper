@@ -7,6 +7,10 @@ export interface Settings {
   saveMarkdown: boolean;
   /** Bundle output into a single .zip instead of separate file downloads. */
   zip: boolean;
+  /** Also save file artifacts (uploads, generated images, artifacts/canvas docs). */
+  saveAssets: boolean;
+  /** Skip any single asset larger than this, in MB. */
+  maxAssetMb: number;
   /** Per-provider enable/disable. */
   providers: Record<Provider, boolean>;
   /** Delay between requests during bulk export, in ms (be nice to the server). */
@@ -18,6 +22,8 @@ export const DEFAULT_SETTINGS: Settings = {
   saveJson: true,
   saveMarkdown: true,
   zip: true,
+  saveAssets: true,
+  maxAssetMb: 25,
   providers: { chatgpt: true, claude: true, gemini: true },
   bulkDelayMs: 800,
 };

@@ -7,6 +7,16 @@ const ROLE_LABEL: Record<Role, string> = {
   tool: '🔧 Tool',
 };
 
+/** Make a site-relative attachment URL absolute so it still works offline. */
+function absoluteUrl(url: string, conversationUrl: string): string {
+  if (!url.startsWith('/')) return url;
+  try {
+    return new URL(url, conversationUrl).href;
+  } catch {
+    return url;
+  }
+}
+
 /** Render a normalized Conversation as a human-readable Markdown document. */
 export function conversationToMarkdown(c: Conversation): string {
   const out: string[] = [];
@@ -26,10 +36,19 @@ export function conversationToMarkdown(c: Conversation): string {
     out.push((m.content || '').trim());
     out.push('');
     if (m.attachments?.length) {
-      out.push('**Attachments:**');
+      out.push('**Files:**');
       for (const a of m.attachments) {
-        const name = a.name || a.url || a.kind || 'attachment';
-        out.push(`- ${a.url ? `[${name}](${a.url})` : name}`);
+        const name = a.name || a.kind || 'attachment';
+        if (a.savedPath) {
+          const isImage = (a.kind ?? '').startsWith('image') || /\.(png|jpe?g|gif|webp|svg)$/i.test(a.savedPath);
+          // Saved next to this document, so a relative link resolves offline.
+          out.push(`- ${isImage ? '!' : ''}[${name}](${a.savedPath})`);
+        } else if (a.url) {
+          // Not downloaded (disabled or failed) — keep a usable link to the original.
+          out.push(`- [${name}](${absoluteUrl(a.url, c.url)})`);
+        } else {
+          out.push(`- ${name}`);
+        }
       }
       out.push('');
     }

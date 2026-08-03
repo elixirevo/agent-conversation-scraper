@@ -8,6 +8,8 @@ async function load(): Promise<void> {
   ($('saveJson') as HTMLInputElement).checked = s.saveJson;
   ($('saveMarkdown') as HTMLInputElement).checked = s.saveMarkdown;
   ($('zip') as HTMLInputElement).checked = s.zip;
+  ($('saveAssets') as HTMLInputElement).checked = s.saveAssets;
+  ($('maxAssetMb') as HTMLInputElement).value = String(s.maxAssetMb);
   ($('p-chatgpt') as HTMLInputElement).checked = s.providers.chatgpt;
   ($('p-claude') as HTMLInputElement).checked = s.providers.claude;
   ($('p-gemini') as HTMLInputElement).checked = s.providers.gemini;
@@ -21,6 +23,8 @@ $('save').addEventListener('click', async () => {
     saveJson: ($('saveJson') as HTMLInputElement).checked,
     saveMarkdown: ($('saveMarkdown') as HTMLInputElement).checked,
     zip: ($('zip') as HTMLInputElement).checked,
+    saveAssets: ($('saveAssets') as HTMLInputElement).checked,
+    maxAssetMb: Math.max(1, Number(($('maxAssetMb') as HTMLInputElement).value) || 25),
     providers: {
       chatgpt: ($('p-chatgpt') as HTMLInputElement).checked,
       claude: ($('p-claude') as HTMLInputElement).checked,

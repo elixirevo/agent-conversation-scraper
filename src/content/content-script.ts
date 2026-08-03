@@ -11,6 +11,7 @@ import type {
   TabMessage,
   SaveResult,
   FetchJsonResult,
+  FetchAssetResult,
   ScrapeDomResult,
   GeminiFetchResult,
   ListResult,
@@ -112,6 +113,13 @@ chrome.runtime.onMessage.addListener((message: TabMessage, _sender, sendResponse
     return; // synchronous
   }
 
+  if (message.type === 'FETCH_ASSET') {
+    fetchAsset(message)
+      .then((r) => sendResponse(r))
+      .catch((e) => sendResponse({ ok: false, error: (e as Error)?.message ?? String(e) } as FetchAssetResult));
+    return true; // async response
+  }
+
   if (message.type === 'GEMINI_FETCH') {
     geminiAgentFetch(message.id)
       .then((r) => sendResponse(r))
@@ -120,6 +128,75 @@ chrome.runtime.onMessage.addListener((message: TabMessage, _sender, sendResponse
   }
   return undefined;
 });
+
+// --- asset download --------------------------------------------------------
+// Runs in the page so requests carry the user's session. ChatGPT serves file
+// bytes behind an id that must first be exchanged for a signed CDN URL.
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+async function resolveChatGptAsset(
+  assetId: string,
+  headers: Record<string, string>,
+): Promise<{ url?: string; name?: string }> {
+  const res = await fetch(`/backend-api/files/${encodeURIComponent(assetId)}/download`, {
+    credentials: 'include',
+    headers,
+  });
+  if (!res.ok) throw new Error(`file lookup HTTP ${res.status}`);
+  const json = (await res.json()) as { download_url?: string; file_name?: string; metadata?: { name?: string } };
+  return { url: json.download_url, name: json.file_name ?? json.metadata?.name };
+}
+
+async function fetchAsset(req: {
+  url?: string;
+  assetId?: string;
+  headers?: Record<string, string>;
+  maxBytes: number;
+}): Promise<FetchAssetResult> {
+  const headers = req.headers ?? {};
+  let url = req.url;
+  let name: string | undefined;
+
+  if (req.assetId) {
+    const resolved = await resolveChatGptAsset(req.assetId, headers);
+    url = resolved.url ?? url;
+    name = resolved.name;
+  }
+  if (!url) return { ok: false, error: 'no asset URL' };
+
+  const absolute = url.startsWith('http') ? url : location.origin + (url.startsWith('/') ? url : '/' + url);
+  const sameOrigin = absolute.startsWith(location.origin);
+
+  // Same-origin file endpoints require the session (ChatGPT's signed download
+  // URL is same-origin and 403s without it). Cross-origin CDNs usually reject
+  // credentials, so try without first and only then with.
+  const modes: RequestCredentials[] = sameOrigin ? ['include'] : ['omit', 'include'];
+  let res: Response | null = null;
+  for (const credentials of modes) {
+    try {
+      const attempt = await fetch(absolute, { credentials, headers: sameOrigin ? headers : {} });
+      res = attempt;
+      if (attempt.ok) break;
+    } catch {
+      /* CORS/network failure — try the next mode */
+    }
+  }
+  if (!res) return { ok: false, error: 'network error' };
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.length === 0) return { ok: false, error: 'empty file' };
+  if (buf.length > req.maxBytes) return { ok: false, error: `too large (${Math.round(buf.length / 1024)} KB)` };
+
+  return { ok: true, b64: bytesToBase64(buf), mime: res.headers.get('content-type') ?? undefined, name };
+}
 
 // --- DOM scraper -----------------------------------------------------------
 // Best-effort, selector-based. These selectors track the current web UIs and

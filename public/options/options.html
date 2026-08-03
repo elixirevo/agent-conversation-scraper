@@ -34,6 +34,16 @@
     </fieldset>
 
     <fieldset>
+      <legend>File artifacts</legend>
+      <label class="row"><span>Save attached &amp; generated files</span><input type="checkbox" id="saveAssets" /></label>
+      <p class="note">
+        Uploads, generated images, and artifact/canvas documents are saved into a
+        <code>&lt;conversation&gt;_files/</code> folder and linked from the Markdown.
+      </p>
+      <label class="row"><span>Skip files larger than (MB)</span><input type="number" id="maxAssetMb" min="1" step="1" /></label>
+    </fieldset>
+
+    <fieldset>
       <legend>Providers</legend>
       <label class="row"><span>ChatGPT</span><input type="checkbox" id="p-chatgpt" /></label>
       <label class="row"><span>Claude</span><input type="checkbox" id="p-claude" /></label>

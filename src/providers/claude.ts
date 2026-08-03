@@ -26,12 +26,36 @@ function blockText(block: any): string {
 
 function extractAttachments(cm: any): Message['attachments'] {
   const out: NonNullable<Message['attachments']> = [];
+
+  // Uploads: text is already extracted server-side; keep it verbatim.
   for (const a of cm.attachments ?? []) {
     out.push({ name: a.file_name, kind: a.file_type, content: a.extracted_content });
   }
-  for (const f of cm.files ?? []) {
-    out.push({ name: f.file_name ?? f.file_uuid, kind: f.file_kind });
+
+  // Uploaded/generated files (images, docs) — download via whichever URL exists.
+  for (const f of [...(cm.files ?? []), ...(cm.files_v2 ?? [])]) {
+    const url = f.preview_url ?? f.thumbnail_url ?? f.file_url ?? f.url;
+    out.push({
+      name: f.file_name ?? f.file_uuid,
+      kind: f.file_kind ?? f.mime_type,
+      url: typeof url === 'string' ? url : undefined,
+    });
   }
+
+  // Artifacts arrive as tool_use blocks; their content is inline.
+  for (const block of cm.content ?? []) {
+    if (block?.type !== 'tool_use' || block?.name !== 'artifacts') continue;
+    const input = block.input ?? {};
+    if (typeof input.content === 'string' && input.content.trim()) {
+      out.push({
+        name: input.title || input.id || 'artifact',
+        kind: input.type || 'text/markdown',
+        language: input.language,
+        content: input.content,
+      });
+    }
+  }
+
   return out.length ? out : undefined;
 }
 

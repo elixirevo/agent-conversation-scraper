@@ -39,7 +39,9 @@ export type TabMessage =
   // SW -> content: read the Gemini conversation list from the sidebar (no navigation)
   | { type: 'GEMINI_LIST' }
   // SW -> content: fetch one Gemini conversation via the batchexecute RPC (no navigation)
-  | { type: 'GEMINI_FETCH'; id: string };
+  | { type: 'GEMINI_FETCH'; id: string }
+  // SW -> content: download an attachment's bytes (same-origin session reused)
+  | { type: 'FETCH_ASSET'; url?: string; assetId?: string; headers?: Record<string, string>; maxBytes: number };
 
 export interface SaveResult {
   ok: boolean;
@@ -78,6 +80,15 @@ export interface ScrapeDomResult {
   ok: boolean;
   error?: string;
   conversation?: Conversation;
+}
+
+export interface FetchAssetResult {
+  ok: boolean;
+  error?: string;
+  /** File bytes, base64-encoded. */
+  b64?: string;
+  mime?: string;
+  name?: string;
 }
 
 export interface GeminiFetchResult {

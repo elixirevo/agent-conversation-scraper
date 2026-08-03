@@ -1,4 +1,4 @@
-import type { Conversation, ConversationRef, Message } from '../lib/schema.js';
+import type { Attachment, Conversation, ConversationRef, Message } from '../lib/schema.js';
 import { normalizeRole, toIso, type ApiClassification, type ProviderAdapter } from './types.js';
 
 const UUID = '[0-9a-f-]{36}';
@@ -33,6 +33,55 @@ function extractText(content: unknown): string {
       if (Array.isArray(c.parts)) return c.parts.filter((p: unknown) => typeof p === 'string').join('\n');
       return typeof c.text === 'string' ? c.text : '';
   }
+}
+
+/** "file-service://file_ABC" / "sediment://file-ABC" -> "file_ABC". */
+function assetIdOf(pointer: unknown): string | undefined {
+  if (typeof pointer !== 'string') return undefined;
+  const m = pointer.match(/(?:file-service|sediment):\/\/(.+)$/);
+  // Ids appear as both file_… and file-… depending on vintage.
+  return (m ? m[1] : /^file[-_]/.test(pointer) ? pointer : undefined) || undefined;
+}
+
+/** Images, uploads and canvas documents attached to one message. */
+function extractAttachments(msg: Record<string, any>): Attachment[] | undefined {
+  const out: Attachment[] = [];
+
+  // Generated / pasted images inside multimodal content.
+  for (const part of msg.content?.parts ?? []) {
+    if (part && typeof part === 'object' && part.content_type === 'image_asset_pointer') {
+      const id = assetIdOf(part.asset_pointer);
+      if (id) out.push({ name: `image-${id}`, kind: 'image/png', assetId: id });
+    }
+  }
+
+  // Code-interpreter / tool results that produced images.
+  for (const m of msg.metadata?.aggregate_result?.messages ?? []) {
+    const id = assetIdOf(m?.image_url ?? m?.asset_pointer);
+    if (m?.message_type === 'image' && id) out.push({ name: `output-${id}`, kind: 'image/png', assetId: id });
+  }
+
+  // User uploads (the bytes live in file-service; text may also be inlined).
+  for (const a of msg.metadata?.attachments ?? []) {
+    if (!a?.id) continue;
+    out.push({ name: a.name || a.id, kind: a.mimeType || a.mime_type, assetId: a.id });
+  }
+
+  // Canvas documents (canmore) carry their content inline.
+  if (typeof msg.recipient === 'string' && msg.recipient.startsWith('canmore.')) {
+    const raw = (msg.content?.parts ?? []).find((p: unknown) => typeof p === 'string');
+    try {
+      const doc = JSON.parse(raw as string);
+      const content = doc?.content ?? doc?.updates?.map((u: any) => u?.replacement).join('\n');
+      if (content) {
+        out.push({ name: doc.name || 'canvas', kind: doc.type || 'text/markdown', content, language: doc.language });
+      }
+    } catch {
+      /* not a textdoc payload */
+    }
+  }
+
+  return out.length ? out : undefined;
 }
 
 export const chatgpt: ProviderAdapter = {
@@ -79,7 +128,8 @@ export const chatgpt: ProviderAdapter = {
       const role = normalizeRole(msg.author?.role);
       if (!role) continue;
       const text = extractText(msg.content);
-      if (!text.trim()) continue;
+      const attachments = extractAttachments(msg);
+      if (!text.trim() && !attachments) continue;
       const slug = msg.metadata?.model_slug;
       if (slug) model = slug;
       messages.push({
@@ -88,6 +138,7 @@ export const chatgpt: ProviderAdapter = {
         content: text,
         model: slug,
         createdAt: toIso(msg.create_time),
+        attachments,
       });
     }
 

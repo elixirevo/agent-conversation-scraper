@@ -1,7 +1,8 @@
 import { adapterForUrl, adapterForHost, adapterById } from '../providers/registry.js';
 import type { ParseContext } from '../providers/types.js';
 import type { Conversation, ConversationRef, Provider } from '../lib/schema.js';
-import { conversationEntries, downloadIndividual, startDownload } from '../lib/download.js';
+import { conversationEntries, downloadIndividual, downloadEntry, startDownload } from '../lib/download.js';
+import { collectAssets } from '../lib/collect-assets.js';
 import { makeZip, bytesToBase64, type ZipEntry } from '../lib/zip.js';
 import { buildFilename, isoDate } from '../lib/slug.js';
 import { parseGeminiConversation } from '../lib/gemini-rpc.js';
@@ -14,6 +15,7 @@ import type {
   ListResult,
   TabContext,
   FetchJsonResult,
+  FetchAssetResult,
   ScrapeDomResult,
   GeminiFetchResult,
   ExportState,
@@ -127,20 +129,63 @@ async function downloadZip(entries: ZipEntry[], zipPath: string): Promise<void> 
   if (blobUrl) pendingRevoke.set(id, blobUrl);
 }
 
-/** Save one conversation as a zip (json+md) or as individual files. */
-async function saveBundle(c: Conversation, settings: Settings): Promise<void> {
-  if (settings.zip) await downloadZip(conversationEntries(c, settings), `${settings.folder}/${buildFilename(c)}.zip`);
-  else await downloadIndividual(c, settings);
+/**
+ * Download a conversation's file artifacts into `<conversation-name>_files/`.
+ * Must run BEFORE serializing, since it stamps `savedPath` onto attachments so
+ * the JSON and Markdown can link to them.
+ */
+async function assetEntriesFor(
+  c: Conversation,
+  settings: Settings,
+  tabId: number,
+  headers: Record<string, string>,
+): Promise<ZipEntry[]> {
+  const zipDir = `${buildFilename(c)}_files`;
+  const relPrefix = zipDir.split('/').pop() ?? 'files';
+  const res = await collectAssets(
+    c,
+    settings,
+    zipDir,
+    relPrefix,
+    (msg) => sendToTab<FetchAssetResult>(tabId, msg),
+    headers,
+  );
+  if (res.saved || res.failed) {
+    console.info('[acs] assets:', res.saved, 'saved,', res.failed, 'failed', res.errors.length ? res.errors : '');
+  }
+  return res.entries;
+}
+
+/** Save one conversation as a zip (json+md+files) or as individual files. */
+async function saveBundle(
+  c: Conversation,
+  settings: Settings,
+  tabId: number,
+  headers: Record<string, string> = {},
+): Promise<void> {
+  const assets = await assetEntriesFor(c, settings, tabId, headers);
+  if (settings.zip) {
+    await downloadZip([...conversationEntries(c, settings), ...assets], `${settings.folder}/${buildFilename(c)}.zip`);
+  } else {
+    await downloadIndividual(c, settings);
+    for (const e of assets) await downloadEntry(e, settings, bytesToBase64);
+  }
 }
 
 /** Download a set of conversations: one combined zip, or individual files. */
-async function finalizeExport(convs: Conversation[], settings: Settings, provider: Provider): Promise<void> {
+async function finalizeExport(
+  convs: Conversation[],
+  assets: ZipEntry[],
+  settings: Settings,
+  provider: Provider,
+): Promise<void> {
   if (convs.length === 0) return;
   if (settings.zip) {
-    const entries = convs.flatMap((c) => conversationEntries(c, settings));
+    const entries = [...convs.flatMap((c) => conversationEntries(c, settings)), ...assets];
     await downloadZip(entries, `${settings.folder}/${provider}-export-${isoDate()}.zip`);
   } else {
     for (const c of convs) await downloadIndividual(c, settings);
+    for (const e of assets) await downloadEntry(e, settings, bytesToBase64);
   }
 }
 
@@ -214,7 +259,7 @@ async function saveCurrent(tabId: number, pageUrl: string): Promise<SaveResult> 
     conversation = res.conversation;
   }
 
-  await saveBundle(conversation, settings);
+  await saveBundle(conversation, settings, tabId, adapter.needsAuthHeader ? await authHeaders(origin) : {});
   await markSaved(conversation);
   return { ok: true, conversationId: conversation.conversationId, title: conversation.title };
 }
@@ -283,6 +328,7 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
   // Explicit "export selected" downloads everything the user picked. We do NOT
   // skip already-saved conversations here (that silently produced "saved 0").
   const convs: Conversation[] = [];
+  const assetEntries: ZipEntry[] = [];
   let saved = 0;
   let failed = 0;
   let empty = 0;
@@ -305,6 +351,7 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
             url: adapter.pageUrlFor(id),
           });
           if (conv && conv.messages.length > 0) {
+            assetEntries.push(...(await assetEntriesFor(conv, settings, tabId, {})));
             convs.push(conv);
             await markSaved(conv);
             saved++;
@@ -336,6 +383,7 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
           const body = await fetchViaTab(tabId, origin, path, headers);
           const conv = adapter.parseConversation(body, { ...ctx, pageUrl: adapter.pageUrlFor(id) });
           if (conv && conv.messages.length > 0) {
+            assetEntries.push(...(await assetEntriesFor(conv, settings, tabId, headers)));
             convs.push(conv);
             await markSaved(conv);
             saved++;
@@ -361,7 +409,7 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
       }
     }
 
-    await finalizeExport(convs, settings, provider);
+    await finalizeExport(convs, assetEntries, settings, provider);
 
     const parts: string[] = [];
     if (failed) parts.push(`${failed} failed`);
