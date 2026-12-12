@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Agent Conversation Scraper",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Export conversations from your AI chat accounts as local JSON and Markdown files.",
   "icons": {
     "16": "icons/icon-16.png",
