@@ -209,17 +209,21 @@ async function fetchViaTab(tabId: number, origin: string, url: string, headers: 
 }
 
 function historyTransport(tabId: number, site: HistorySite, origin: string): ReadJson {
-  return async (path, post) => {
+  return async (path, post, headers) => {
     const url = new URL(path, origin);
     let message: TabMessage;
-    if (site === 'manus') {
+    if (site === 'qwen' || site === 'deepseek' || site === 'kimi') {
+      message = { type: 'PROVIDER_HISTORY', provider: site, path, post };
+    } else if (site === 'github-copilot') {
+      message = { type: 'GITHUB_COPILOT_HISTORY', path };
+    } else if (site === 'manus') {
       const params = url.searchParams;
       message = { type: 'MANUS_HISTORY', request: post
         ? { operation: 'list', offset: (post as { offset: number }).offset }
         : { operation: 'read', id: params.get('sessionId') ?? '',
             before: params.get('before') ?? undefined, olderCursor: params.get('olderCursor') ?? undefined } };
     } else {
-      message = { type: 'FETCH_JSON', url: url.href, post, headers: post ? { 'content-type': 'application/json' } : {} };
+      message = { type: 'FETCH_JSON', url: url.href, post, headers: { ...(post && { 'content-type': 'application/json' }), ...headers } };
     }
     const result = await sendToTab<FetchJsonResult>(tabId, message);
     if (!result?.ok) throw new Error(result?.error || site + ' history HTTP ' + (result?.status ?? '?'));
@@ -317,6 +321,9 @@ async function listConversations(provider: Provider, tabId: number): Promise<Lis
   if (adapter.historySite) {
     const tab = await chrome.tabs.get(tabId);
     if (!tab.url || adapterForUrl(tab.url)?.id !== provider) return { ok: false, error: 'The provider tab changed.' };
+    if (adapter.historySite === 'microsoft-copilot') {
+      return sendToTab<ListResult>(tabId, { type: 'LIST_THREADS', provider });
+    }
     try {
       const read = historyTransport(tabId, adapter.historySite, new URL(tab.url).origin);
       return { ok: true, items: await listHistory(adapter.historySite, read) };

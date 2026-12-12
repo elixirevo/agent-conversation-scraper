@@ -34,6 +34,8 @@ export type RuntimeMessage =
 export type TabMessage =
   // SW -> content: scrape the currently rendered conversation from the DOM
   | { type: 'SCRAPE_DOM' }
+  | { type: 'PROVIDER_HISTORY'; provider: 'qwen' | 'deepseek' | 'kimi'; path: string; post?: object }
+  | { type: 'GITHUB_COPILOT_HISTORY'; path: string }
   | { type: 'MANUS_HISTORY'; request: { operation: 'list'; offset: number } | { operation: 'read'; id: string; before?: string; olderCursor?: string } }
   | { type: 'READ_THREAD'; provider: Provider; id: string }
   | { type: 'LIST_THREADS'; provider: Provider }

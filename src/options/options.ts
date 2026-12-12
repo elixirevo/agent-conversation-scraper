@@ -13,6 +13,11 @@ async function load(): Promise<void> {
   ($('p-chatgpt') as HTMLInputElement).checked = s.providers.chatgpt;
   ($('p-claude') as HTMLInputElement).checked = s.providers.claude;
   ($('p-gemini') as HTMLInputElement).checked = s.providers.gemini;
+  ($('p-qwen') as HTMLInputElement).checked = s.providers.qwen;
+  ($('p-deepseek') as HTMLInputElement).checked = s.providers.deepseek;
+  ($('p-kimi') as HTMLInputElement).checked = s.providers.kimi;
+  ($('p-github-copilot') as HTMLInputElement).checked = s.providers['github-copilot'];
+  ($('p-microsoft-copilot') as HTMLInputElement).checked = s.providers['microsoft-copilot'];
   ($('p-grok') as HTMLInputElement).checked = s.providers.grok;
   ($('p-manus') as HTMLInputElement).checked = s.providers.manus;
   ($('p-perplexity') as HTMLInputElement).checked = s.providers.perplexity;
@@ -29,6 +34,11 @@ $('save').addEventListener('click', async () => {
     saveAssets: ($('saveAssets') as HTMLInputElement).checked,
     maxAssetMb: Math.max(1, Number(($('maxAssetMb') as HTMLInputElement).value) || 25),
     providers: {
+      qwen: ($('p-qwen') as HTMLInputElement).checked,
+      deepseek: ($('p-deepseek') as HTMLInputElement).checked,
+      kimi: ($('p-kimi') as HTMLInputElement).checked,
+      'github-copilot': ($('p-github-copilot') as HTMLInputElement).checked,
+      'microsoft-copilot': ($('p-microsoft-copilot') as HTMLInputElement).checked,
       perplexity: ($('p-perplexity') as HTMLInputElement).checked,
       manus: ($('p-manus') as HTMLInputElement).checked,
       grok: ($('p-grok') as HTMLInputElement).checked,

@@ -24,7 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
   zip: true,
   saveAssets: true,
   maxAssetMb: 25,
-  providers: { chatgpt: true, claude: true, gemini: true, grok: true, manus: true, perplexity: true },
+  providers: { chatgpt: true, claude: true, gemini: true, grok: true, manus: true, perplexity: true, 'github-copilot': true, 'microsoft-copilot': true, qwen: true, deepseek: true, kimi: true },
   bulkDelayMs: 800,
 };
 

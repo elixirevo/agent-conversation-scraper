@@ -1,7 +1,7 @@
 # Agent Conversation Scraper
 
-A Chrome extension (Manifest V3) that saves your **Claude**, **ChatGPT**, **Gemini**, **Grok**, **Manus**, and
-**Perplexity** conversations to local **JSON + Markdown** files.
+A Chrome extension (Manifest V3) that saves your **Claude**, **ChatGPT**, **Gemini**, **Grok**, **Manus**, **Perplexity**,
+**GitHub Copilot**, **Microsoft Copilot**, **Qwen**, **DeepSeek**, and **Kimi** conversations to local **JSON + Markdown** files.
 
 - **Single save** — a floating 💾 button (and a popup button) saves the
   conversation you're currently viewing.
@@ -78,6 +78,9 @@ npm run build && npm test   # node:test against compiled dist/
 
 ## Notes & limitations
 
+- **Qwen, DeepSeek and Kimi** use the signed-in chat tab for current saves and bulk export. Refresh the tab after installing or updating the extension. Select conversations in the popup to export their histories without navigating away.
+- **GitHub Copilot** on `github.com/copilot` lists Copilot chats, including archived tasks and legacy threads when available. After installing or reloading the extension, refresh the signed-in Copilot tab once so the extension can reuse its history connection.
+- **Microsoft Copilot** on `copilot.com` lists conversations visible in the sidebar or on the All chats page. Keep the tab open while exporting. The extension reads each selected transcript through the signed-in session and leaves the open conversation in place.
 - **Grok, Manus and Perplexity** retrieve the conversation list and selected histories through the signed-in provider tab. You can keep reading the same conversation throughout a bulk export. Keep that provider tab open until the download finishes. If the library lookup fails, Manus and Perplexity can list conversations already visible in the sidebar. Saving the current conversation can also use the rendered page as a fallback.
 - **Selector drift:** the DOM fallback selectors (in `content-script.ts`) and
   the API endpoint shapes (in `providers/*.ts`) track the live web apps and may

@@ -104,7 +104,15 @@ chrome.runtime.onMessage.addListener((message: TabMessage, _sender, sendResponse
       method: message.post ? 'POST' : 'GET', body: message.post ? JSON.stringify(message.post) : undefined,
     })
       .then(async (r) => {
-        const body = await r.json().catch(() => null);
+        let body: unknown;
+        if (location.hostname === 'copilot.com' && message.headers?.['X-Streaming'] === 'true' && r.ok) {
+          const lines = (await r.text()).split(/\r?\n/).filter(line => line.trim());
+          body = lines.map(line => JSON.parse(line)).filter(part => part.messages || part.isLastPage || part.result)
+            .map(({ messages, isLastPage, result, conversationId, chatName, pageDirection }) =>
+              ({ messages, isLastPage, result, conversationId, chatName, pageDirection }));
+        } else {
+          body = await r.json().catch(() => null);
+        }
         sendResponse({ ok: r.ok, status: r.status, body } as FetchJsonResult);
       })
       .catch((e) => sendResponse({ ok: false, error: String(e) } as FetchJsonResult));
@@ -379,6 +387,10 @@ function showToast(text: string, ok: boolean): void {
 }
 
 function ensureButton(): void {
+  if (location.hostname === 'github.com' && !/^\/copilot(?:\/|$)/.test(location.pathname)) {
+    document.getElementById(BTN_ID)?.remove();
+    return;
+  }
   if (document.getElementById(BTN_ID)) return;
   if (!document.body) return;
   const btn = document.createElement('button');

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Agent Conversation Scraper",
   "version": "0.1.0",
-  "description": "Save your Claude, ChatGPT, Gemini, Grok, Manus and Perplexity conversations to local JSON + Markdown files.",
+  "description": "Export conversations from your AI chat accounts as local JSON and Markdown files.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -18,7 +18,12 @@
     "https://grok.com/*",
     "https://manus.im/*",
     "https://www.perplexity.ai/*",
-    "https://perplexity.ai/*"
+    "https://perplexity.ai/*",
+    "https://github.com/copilot/*",
+    "https://copilot.com/*",
+    "https://chat.qwen.ai/*",
+    "https://chat.deepseek.com/*",
+    "https://www.kimi.ai/*"
   ],
   "background": {
     "service_worker": "background/service-worker.js",
@@ -37,13 +42,41 @@
   "options_page": "options/options.html",
   "content_scripts": [
     {
+      "matches": ["https://chat.qwen.ai/*", "https://chat.deepseek.com/*", "https://www.kimi.ai/*"],
+      "js": ["page/provider-history.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://github.com/copilot",
+        "https://github.com/copilot?*",
+        "https://github.com/copilot/*"
+      ],
+      "js": ["page/github-copilot.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
       "matches": ["https://manus.im/*"],
       "js": ["page/manus-history.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["https://grok.com/*", "https://manus.im/*", "https://www.perplexity.ai/*", "https://perplexity.ai/*"],
+      "matches": [
+        "https://grok.com/*",
+        "https://manus.im/*",
+        "https://www.perplexity.ai/*",
+        "https://perplexity.ai/*",
+        "https://github.com/copilot",
+        "https://github.com/copilot?*",
+        "https://github.com/copilot/*",
+        "https://copilot.com/*",
+        "https://chat.qwen.ai/*",
+        "https://chat.deepseek.com/*",
+        "https://www.kimi.ai/*"
+      ],
       "js": ["content/rendered-chats.js"],
       "run_at": "document_start"
     },
@@ -72,7 +105,14 @@
         "https://grok.com/*",
         "https://manus.im/*",
         "https://www.perplexity.ai/*",
-        "https://perplexity.ai/*"
+        "https://perplexity.ai/*",
+        "https://github.com/copilot",
+        "https://github.com/copilot?*",
+        "https://github.com/copilot/*",
+        "https://copilot.com/*",
+        "https://chat.qwen.ai/*",
+        "https://chat.deepseek.com/*",
+        "https://www.kimi.ai/*"
       ],
       "js": ["content/content-script.js"],
       "run_at": "document_start",

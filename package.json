@@ -1,7 +1,7 @@
 {
   "name": "agent-conversation-scraper",
   "version": "0.1.0",
-  "description": "Chrome extension that scrapes your LLM chat conversations (Claude, ChatGPT, Gemini, Grok, Manus, Perplexity) and saves them to local JSON + Markdown files.",
+  "description": "Chrome extension that scrapes your LLM chat conversations (Claude, ChatGPT, Gemini, Grok, Manus, Perplexity, GitHub Copilot, Microsoft Copilot, Qwen, DeepSeek, Kimi) and saves them to local JSON + Markdown files.",
   "type": "module",
   "private": true,
   "scripts": {

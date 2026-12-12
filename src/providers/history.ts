@@ -1,9 +1,11 @@
 // Readers for the history served to the signed-in web apps. The transport is
 // supplied by the worker so pagination and normalization can be tested offline.
+import { listChats, readChat, type ChatSite } from './chat-history.js';
+import { listGithubCopilotHistory, readCopilotHistory } from './copilot.js';
 import type { Attachment, Conversation, ConversationRef, Message } from '../lib/schema.js';
 
-export type HistorySite = 'grok' | 'manus' | 'perplexity';
-export type ReadJson = (path: string, post?: object) => Promise<unknown>;
+export type HistorySite = ChatSite | 'grok' | 'manus' | 'perplexity' | 'github-copilot' | 'microsoft-copilot';
+export type ReadJson = (path: string, post?: object, headers?: Record<string, string>) => Promise<unknown>;
 type Row = Record<string, unknown>;
 function row(value: unknown): Row {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : {};
@@ -20,7 +22,9 @@ function decode(value: unknown): unknown {
   return value;
 }
 
-export async function listHistory(site: HistorySite, read: ReadJson): Promise<ConversationRef[]> {
+export async function listHistory(site: Exclude<HistorySite, 'microsoft-copilot'>, read: ReadJson): Promise<ConversationRef[]> {
+  if (site === 'qwen' || site === 'deepseek' || site === 'kimi') return listChats(site, read);
+  if (site === 'github-copilot') return listGithubCopilotHistory(read);
   const items = new Map<string, ConversationRef>();
   let offset = 0;
   let cursor = '';
@@ -252,7 +256,9 @@ async function manusHistory(read: ReadJson, id: string) {
 export async function readHistory(site: HistorySite, read: ReadJson, id: string, pageUrl: string, listTitle?: string): Promise<Conversation> {
   if (!/^[\w-]+$/.test(id)) throw new Error('Invalid conversation identifier.');
   const url = new URL(pageUrl);
-  const result = site === 'grok' ? { messages: await grokMessages(read, id, url.searchParams.get('rid')), title: '' }
+  const result = site === 'qwen' || site === 'deepseek' || site === 'kimi' ? await readChat(site, read, id, url)
+    : site === 'github-copilot' || site === 'microsoft-copilot' ? await readCopilotHistory(site, read, id)
+    : site === 'grok' ? { messages: await grokMessages(read, id, url.searchParams.get('rid')), title: '' }
     : site === 'manus' ? await manusHistory(read, id) : await perplexityHistory(read, id);
   if (!result.messages.length) throw new Error('No messages returned for the selected conversation.');
   return { provider: site, conversationId: id, url: url.origin + url.pathname, source: 'network',

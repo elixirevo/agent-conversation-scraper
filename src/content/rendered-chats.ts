@@ -2,12 +2,25 @@
 import type { Attachment, Conversation, ConversationRef, Message } from '../lib/schema.js';
 import type { TabMessage } from '../lib/messages.js';
 
-type RenderedProvider = 'grok' | 'manus' | 'perplexity';
+type RenderedProvider = 'qwen' | 'deepseek' | 'kimi' | 'grok' | 'manus' | 'perplexity' | 'github-copilot' | 'microsoft-copilot';
 const threadHost: Record<string, RenderedProvider> = {
+  'chat.qwen.ai': 'qwen', 'chat.deepseek.com': 'deepseek', 'www.kimi.ai': 'kimi',
+  'github.com': 'github-copilot', 'copilot.com': 'microsoft-copilot',
   'grok.com': 'grok', 'manus.im': 'manus',
   'www.perplexity.ai': 'perplexity', 'perplexity.ai': 'perplexity',
 };
 const threadSelectors = {
+  qwen: { user: '.qwen-chat-message-user .user-message-content', assistant: '.qwen-chat-message-assistant .phase-answer' },
+  deepseek: { user: '.ds-message.d29f3d7d', assistant: '.ds-assistant-message-main-content' },
+  kimi: { user: '.segment-user .user-content', assistant: '.segment-assistant .markdown' },
+  'github-copilot': {
+    user: '[aria-label="Session timeline"] [class*="UserMessage__"] .markdown-body, [data-testid="user-message"] .markdown-body',
+    assistant: '[aria-label="Session timeline"] [class*="assistantText__"] .markdown-body, [data-testid="assistant-message"] .markdown-body',
+  },
+  'microsoft-copilot': {
+    user: '[role="article"] [data-testid="chatOutput"]',
+    assistant: '[role="article"] [data-testid="markdown-reply"]',
+  },
   grok: {
     user: '[data-testid="user-message"] [data-bubble-text]',
     assistant: '[data-testid="assistant-message"] [data-response-markdown]',
@@ -153,10 +166,17 @@ async function readPerplexity(checkPage: () => void): Promise<Message[]> {
   }
 }
 
+function copilotId(provider: RenderedProvider, path: string): string | undefined {
+  if (provider === 'microsoft-copilot') return /^\/chat\/conversation\/([\w-]+)(?:\/[\w-]+)?\/?$/.exec(path)?.[1];
+  const match = /^\/copilot\/(tasks|c)\/([\w-]+)\/?$/.exec(path);
+  return match ? (match[1] === 'c' ? 'thread-' : '') + match[2] : undefined;
+}
+
 async function readThread(provider: RenderedProvider, id: string): Promise<Conversation> {
   const path = location.pathname.replace(/\/$/, '');
   const checkPage = () => {
-    if (path !== location.pathname.replace(/\/$/, '') || path.split('/').pop() !== id) {
+    const openId = provider.endsWith('-copilot') ? copilotId(provider, path) : path.split('/').pop();
+    if (path !== location.pathname.replace(/\/$/, '') || openId !== id) {
       throw new Error('The open conversation has changed.');
     }
   };
@@ -169,7 +189,7 @@ async function readThread(provider: RenderedProvider, id: string): Promise<Conve
   const viewport = {
     grok: '[data-testid="chat-transcript-scroller"]',
     manus: '#manus-chat-scroll-viewport [role="region"]',
-    perplexity: null,
+    qwen: null, deepseek: null, kimi: null, perplexity: null, 'github-copilot': null, 'microsoft-copilot': null,
   }[provider];
   const log = viewport && document.querySelector<HTMLElement>(viewport);
   let messages: Message[];
@@ -188,6 +208,11 @@ async function readThread(provider: RenderedProvider, id: string): Promise<Conve
 
 async function listThreads(provider: RenderedProvider): Promise<ConversationRef[]> {
   const selector = {
+    'github-copilot': 'a[href^="/copilot/tasks/"], a[href^="/copilot/c/"]',
+    'microsoft-copilot': 'a[href*="/chat/conversation/"]',
+    qwen: 'a[href^="/c/"]',
+    deepseek: 'a[href^="/a/chat/s/"]',
+    kimi: 'a[href^="/chat/"]',
     grok: 'a[href^="/c/"]',
     manus: '[data-session-item][data-session-id]',
     perplexity: '[class~="group/sidebar-row"] a[href], a[href^="/session/"][role="listitem"]',
@@ -196,11 +221,15 @@ async function listThreads(provider: RenderedProvider): Promise<ConversationRef[
     const refs = new Map<string, ConversationRef>();
     for (const el of document.querySelectorAll<HTMLElement>(selector)) {
       let id: string | undefined;
-      if (provider === 'grok') id = el.getAttribute('href')?.match(/^\/c\/([\w-]+)/)?.[1];
+      if (provider === 'deepseek') id = el.getAttribute('href')?.match(/^\/a\/chat\/s\/([\w-]+)\/?(?:\?|$)/)?.[1];
+      else if (provider === 'kimi') id = el.getAttribute('href')?.match(/^\/chat\/(?!history(?:\/|\?|$))([\w-]+)\/?(?:\?|$)/)?.[1];
+      else if (provider === 'grok' || provider === 'qwen') id = el.getAttribute('href')?.match(/^\/c\/([\w-]+)/)?.[1];
       else if (provider === 'manus') id = el.dataset.sessionId;
       else {
         const url = webUrl(el.getAttribute('href'));
-        if (url?.origin === location.origin) id = /^\/(?:session|search)\/([\w-]+)\/?$/.exec(url.pathname)?.[1];
+        if (url?.origin !== location.origin) continue;
+        if (provider.endsWith('-copilot')) id = copilotId(provider, url.pathname);
+        else id = /^\/(?:session|search)\/([\w-]+)\/?$/.exec(url.pathname)?.[1];
       }
       if (!id || !/^[\w-]+$/.test(id)) continue;
       const title = el.getAttribute('aria-label') || el.innerText.trim() || id;
@@ -211,25 +240,33 @@ async function listThreads(provider: RenderedProvider): Promise<ConversationRef[
 }
 
 // The MessagePort carries just this response and is closed on timeout.
-function requestManusHistory(request: object): Promise<unknown> {
+function requestPageHistory(type: string, request: object): Promise<unknown> {
   const channel = new MessageChannel();
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       channel.port1.close();
-      reject(new Error('Manus history request timed out. Reload the tab and try again.'));
+      reject(new Error('History request timed out. Reload the tab and try again.'));
     }, 30000);
     channel.port1.onmessage = event => {
       clearTimeout(timeout);
       channel.port1.close();
       resolve(event.data);
     };
-    window.postMessage({ ...request, type: 'acs-manus-history' }, location.origin, [channel.port2]);
+    window.postMessage({ ...request, type }, location.origin, [channel.port2]);
   });
 }
 
 chrome.runtime.onMessage.addListener((msg: TabMessage, _sender, respond) => {
+  if (msg.type === 'PROVIDER_HISTORY' && msg.provider === threadHost[location.hostname]) {
+    requestPageHistory('acs-provider-history', { path: msg.path, post: msg.post }).then(respond, e => respond({ ok: false, error: e.message }));
+    return true;
+  }
+  if (msg.type === 'GITHUB_COPILOT_HISTORY' && location.hostname === 'github.com' && /^\/copilot(?:\/|$)/.test(location.pathname)) {
+    requestPageHistory('acs-github-copilot-history', { path: msg.path }).then(respond, e => respond({ ok: false, error: e.message }));
+    return true;
+  }
   if (msg.type === 'MANUS_HISTORY' && location.hostname === 'manus.im') {
-    requestManusHistory(msg.request).then(respond, e => respond({ ok: false, error: e.message }));
+    requestPageHistory('acs-manus-history', msg.request).then(respond, e => respond({ ok: false, error: e.message }));
     return true;
   }
   if (msg.type !== 'READ_THREAD' && msg.type !== 'LIST_THREADS') return;
