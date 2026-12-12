@@ -13,6 +13,9 @@ async function load(): Promise<void> {
   ($('p-chatgpt') as HTMLInputElement).checked = s.providers.chatgpt;
   ($('p-claude') as HTMLInputElement).checked = s.providers.claude;
   ($('p-gemini') as HTMLInputElement).checked = s.providers.gemini;
+  ($('p-grok') as HTMLInputElement).checked = s.providers.grok;
+  ($('p-manus') as HTMLInputElement).checked = s.providers.manus;
+  ($('p-perplexity') as HTMLInputElement).checked = s.providers.perplexity;
   ($('bulkDelayMs') as HTMLInputElement).value = String(s.bulkDelayMs);
 }
 
@@ -26,6 +29,9 @@ $('save').addEventListener('click', async () => {
     saveAssets: ($('saveAssets') as HTMLInputElement).checked,
     maxAssetMb: Math.max(1, Number(($('maxAssetMb') as HTMLInputElement).value) || 25),
     providers: {
+      perplexity: ($('p-perplexity') as HTMLInputElement).checked,
+      manus: ($('p-manus') as HTMLInputElement).checked,
+      grok: ($('p-grok') as HTMLInputElement).checked,
       chatgpt: ($('p-chatgpt') as HTMLInputElement).checked,
       claude: ($('p-claude') as HTMLInputElement).checked,
       gemini: ($('p-gemini') as HTMLInputElement).checked,

@@ -45,6 +45,9 @@
 
     <fieldset>
       <legend>Providers</legend>
+      <label class="row"><span>Perplexity</span><input type="checkbox" id="p-perplexity" /></label>
+      <label class="row"><span>Manus</span><input type="checkbox" id="p-manus" /></label>
+      <label class="row"><span>Grok</span><input type="checkbox" id="p-grok" /></label>
       <label class="row"><span>ChatGPT</span><input type="checkbox" id="p-chatgpt" /></label>
       <label class="row"><span>Claude</span><input type="checkbox" id="p-claude" /></label>
       <label class="row"><span>Gemini</span><input type="checkbox" id="p-gemini" /></label>
@@ -53,7 +56,7 @@
     <fieldset>
       <legend>Bulk export</legend>
       <label class="row"><span>Delay between requests (ms)</span><input type="number" id="bulkDelayMs" min="0" step="100" /></label>
-      <p class="note">A higher delay is gentler on the server. Gemini does not support bulk export.</p>
+      <p class="note">A higher delay is gentler on the server.</p>
     </fieldset>
 
     <button id="save">Save settings</button>

@@ -1,3 +1,4 @@
+import { listHistory, readHistory, type ReadJson, type HistorySite } from '../providers/history.js';
 import { adapterForUrl, adapterForHost, adapterById } from '../providers/registry.js';
 import type { ParseContext } from '../providers/types.js';
 import type { Conversation, ConversationRef, Provider } from '../lib/schema.js';
@@ -207,6 +208,31 @@ async function fetchViaTab(tabId: number, origin: string, url: string, headers: 
   return res.body;
 }
 
+function historyTransport(tabId: number, site: HistorySite, origin: string): ReadJson {
+  return async (path, post) => {
+    const url = new URL(path, origin);
+    let message: TabMessage;
+    if (site === 'manus') {
+      const params = url.searchParams;
+      message = { type: 'MANUS_HISTORY', request: post
+        ? { operation: 'list', offset: (post as { offset: number }).offset }
+        : { operation: 'read', id: params.get('sessionId') ?? '',
+            before: params.get('before') ?? undefined, olderCursor: params.get('olderCursor') ?? undefined } };
+    } else {
+      message = { type: 'FETCH_JSON', url: url.href, post, headers: post ? { 'content-type': 'application/json' } : {} };
+    }
+    const result = await sendToTab<FetchJsonResult>(tabId, message);
+    if (!result?.ok) throw new Error(result?.error || site + ' history HTTP ' + (result?.status ?? '?'));
+    return result.body;
+  };
+}
+
+async function readRendered(tabId: number, provider: Provider, id: string): Promise<Conversation> {
+  const res = await sendToTab<ScrapeDomResult>(tabId, { type: 'READ_THREAD', provider, id });
+  if (!res?.ok || !res.conversation) throw new Error(res?.error ?? 'Could not read the conversation');
+  return res.conversation;
+}
+
 // --- capture handling ------------------------------------------------------
 async function onCapture(msg: Extract<RuntimeMessage, { type: 'CAPTURE' }>): Promise<void> {
   const adapter = adapterForUrl(msg.url) ?? adapterForHost(new URL(msg.origin).hostname);
@@ -238,7 +264,15 @@ async function saveCurrent(tabId: number, pageUrl: string): Promise<SaveResult> 
   const convId = adapter.parsePageUrl(pageUrl);
   let conversation: Conversation | null = null;
 
-  if (convId) {
+  if (adapter.historySite) {
+    if (!convId) return { ok: false, error: 'Open a specific conversation to save it.' };
+    try {
+      conversation = await readHistory(adapter.historySite, historyTransport(tabId, adapter.historySite, origin), convId, pageUrl);
+    } catch {
+      // The already open conversation is also available when a site API changes.
+      conversation = await readRendered(tabId, adapter.id, convId);
+    }
+  } else if (convId) {
     const cached = await sget<unknown>(capKey(adapter.id, convId));
     if (cached) conversation = adapter.parseConversation(cached, ctx);
   }
@@ -278,6 +312,24 @@ async function getTabContext(tabId: number): Promise<TabContext> {
 async function listConversations(provider: Provider, tabId: number): Promise<ListResult> {
   const adapter = adapterById(provider);
   if (!adapter?.supportsBulk) return { ok: false, error: `Bulk export is not supported for ${provider}` };
+
+  if (!(await getSettings()).providers[provider]) return { ok: false, error: provider + ' is disabled in settings' };
+  if (adapter.historySite) {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab.url || adapterForUrl(tab.url)?.id !== provider) return { ok: false, error: 'The provider tab changed.' };
+    try {
+      const read = historyTransport(tabId, adapter.historySite, new URL(tab.url).origin);
+      return { ok: true, items: await listHistory(adapter.historySite, read) };
+    } catch (e) {
+      // As on Gemini, currently loaded sidebar entries are usable when the
+      // library endpoint is unavailable. Listing never clicks into a chat.
+      if (provider !== 'grok') {
+        const sidebar = await sendToTab<ListResult>(tabId, { type: 'LIST_THREADS', provider });
+        if (sidebar?.ok) return sidebar;
+      }
+      throw e;
+    }
+  }
 
   // Gemini: read the list straight from the sidebar (no navigation).
   if (adapter.domBulk) {
@@ -323,6 +375,7 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
   if (!adapter?.supportsBulk) return { ok: false, error: `Bulk export is not supported for ${provider}` };
 
   const settings = await getSettings();
+  if (!settings.providers[provider]) return { ok: false, error: provider + ' is disabled in settings' };
   await beginExport(provider, ids.length);
 
   // Explicit "export selected" downloads everything the user picked. We do NOT
@@ -335,81 +388,57 @@ async function exportSelected(provider: Provider, tabId: number, ids: string[]):
   const errors: string[] = [];
 
   try {
-    if (adapter.domBulk) {
-      // Gemini: fetch each conversation via the batchexecute RPC in the
-      // background (content script -> MAIN-world agent). No navigation.
-      const listRes = await sendToTab<ListResult>(tabId, { type: 'GEMINI_LIST' }).catch(() => null);
-      const titleById = new Map((listRes?.items ?? []).map((r) => [r.conversationId, r.title]));
-      let done = 0;
-      for (const id of ids) {
-        try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab.url || adapterForUrl(tab.url)?.id !== provider) throw new Error('The provider tab changed.');
+    const origin = new URL(tab.url).origin;
+    const ctx: ParseContext = { pageUrl: tab.url, origin, orgId: await sget<string>(orgKey(origin)) };
+    const headers = adapter.needsAuthHeader ? await authHeaders(origin) : {};
+    const geminiList = adapter.domBulk
+      ? await sendToTab<ListResult>(tabId, { type: 'GEMINI_LIST' }).catch(() => null)
+      : null;
+    const cache = await sget<{ provider: Provider; items: ConversationRef[] }>('listCache');
+    const refs = geminiList?.items ?? (cache?.provider === provider ? cache.items : []);
+    const titles = new Map(refs.map(r => [r.conversationId, r.title]));
+
+    async function collect(conv: Conversation | null, assetTab: number): Promise<void> {
+      if (!conv?.messages.length) {
+        empty++;
+        return;
+      }
+      assetEntries.push(...await assetEntriesFor(conv, settings, assetTab, headers));
+      convs.push(conv);
+      saved++;
+    }
+
+    let done = 0;
+    for (const id of ids) {
+      try {
+        const pageUrl = adapter.pageUrlFor(id);
+        if (adapter.historySite) {
+          const read = historyTransport(tabId, adapter.historySite, origin);
+          await collect(await readHistory(adapter.historySite, read, id, pageUrl, titles.get(id)), tabId);
+        } else if (adapter.domBulk) {
           const r = await sendToTab<GeminiFetchResult>(tabId, { type: 'GEMINI_FETCH', id });
           if (!r.ok || !r.text) throw new Error(r.error ?? 'fetch failed');
-          const conv = parseGeminiConversation(r.text, {
-            id,
-            title: titleById.get(id) ?? 'Gemini conversation',
-            url: adapter.pageUrlFor(id),
-          });
-          if (conv && conv.messages.length > 0) {
-            assetEntries.push(...(await assetEntriesFor(conv, settings, tabId, {})));
-            convs.push(conv);
-            await markSaved(conv);
-            saved++;
-          } else {
-            empty++;
-            console.warn('[acs] export(gemini): empty/unparsed', id);
-          }
-        } catch (e) {
-          failed++;
-          const msg = (e as Error)?.message ?? String(e);
-          if (errors.length < 3) errors.push(msg);
-          console.warn('[acs] export(gemini): failed', id, msg);
-        }
-        done++;
-        await reportProgress(done, ids.length, saved);
-        if (done < ids.length) await delay(settings.bulkDelayMs);
-      }
-    } else {
-      const tab = await chrome.tabs.get(tabId);
-      if (!tab.url) return { ok: false, error: 'Could not read the active tab URL' };
-      const origin = new URL(tab.url).origin;
-      const ctx: ParseContext = { pageUrl: tab.url, origin, orgId: await sget<string>(orgKey(origin)) };
-      const headers = adapter.needsAuthHeader ? await authHeaders(origin) : {};
-      let done = 0;
-      for (const id of ids) {
-        try {
+          await collect(parseGeminiConversation(r.text, { id, title: titles.get(id) ?? 'Gemini conversation', url: pageUrl }), tabId);
+        } else {
           const path = adapter.conversationApiUrl?.(id, ctx);
           if (!path) throw new Error('No conversation API URL (missing org id?)');
           const body = await fetchViaTab(tabId, origin, path, headers);
-          const conv = adapter.parseConversation(body, { ...ctx, pageUrl: adapter.pageUrlFor(id) });
-          if (conv && conv.messages.length > 0) {
-            assetEntries.push(...(await assetEntriesFor(conv, settings, tabId, headers)));
-            convs.push(conv);
-            await markSaved(conv);
-            saved++;
-          } else {
-            empty++;
-            console.warn(
-              '[acs] export: empty/unparsed conversation',
-              id,
-              conv ? '(0 messages)' : '(parse returned null)',
-              'body keys:',
-              body && typeof body === 'object' ? Object.keys(body as object).slice(0, 8) : typeof body,
-            );
-          }
-        } catch (e) {
-          failed++;
-          const msg = (e as Error)?.message ?? String(e);
-          if (errors.length < 3) errors.push(msg);
-          console.warn('[acs] export: failed to fetch/parse', id, msg);
+          await collect(adapter.parseConversation(body, { ...ctx, pageUrl }), tabId);
         }
-        done++;
-        await reportProgress(done, ids.length, saved);
-        if (done < ids.length) await delay(settings.bulkDelayMs);
+      } catch (e) {
+        failed++;
+        const msg = (e as Error)?.message ?? String(e);
+        if (errors.length < 3) errors.push(msg);
+        console.warn('[acs] export: failed', provider, id, msg);
       }
+      await reportProgress(++done, ids.length, saved);
+      if (done < ids.length) await delay(settings.bulkDelayMs);
     }
 
     await finalizeExport(convs, assetEntries, settings, provider);
+    for (const conv of convs) await markSaved(conv);
 
     const parts: string[] = [];
     if (failed) parts.push(`${failed} failed`);

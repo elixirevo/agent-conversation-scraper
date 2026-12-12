@@ -2,24 +2,51 @@
   "manifest_version": 3,
   "name": "Agent Conversation Scraper",
   "version": "0.1.0",
-  "description": "Save your Claude, ChatGPT and Gemini conversations to local JSON + Markdown files.",
+  "description": "Save your Claude, ChatGPT, Gemini, Grok, Manus and Perplexity conversations to local JSON + Markdown files.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": ["downloads", "storage", "offscreen"],
   "host_permissions": [
     "https://chatgpt.com/*",
     "https://chat.openai.com/*",
     "https://claude.ai/*",
-    "https://gemini.google.com/*"
+    "https://gemini.google.com/*",
+    "https://grok.com/*",
+    "https://manus.im/*",
+    "https://www.perplexity.ai/*",
+    "https://perplexity.ai/*"
   ],
   "background": {
     "service_worker": "background/service-worker.js",
     "type": "module"
   },
   "action": {
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    },
     "default_popup": "popup/popup.html",
     "default_title": "Agent Conversation Scraper"
   },
   "options_page": "options/options.html",
   "content_scripts": [
+    {
+      "matches": ["https://manus.im/*"],
+      "js": ["page/manus-history.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://grok.com/*", "https://manus.im/*", "https://www.perplexity.ai/*", "https://perplexity.ai/*"],
+      "js": ["content/rendered-chats.js"],
+      "run_at": "document_start"
+    },
     {
       "matches": [
         "https://chatgpt.com/*",
@@ -41,7 +68,11 @@
         "https://chatgpt.com/*",
         "https://chat.openai.com/*",
         "https://claude.ai/*",
-        "https://gemini.google.com/*"
+        "https://gemini.google.com/*",
+        "https://grok.com/*",
+        "https://manus.im/*",
+        "https://www.perplexity.ai/*",
+        "https://perplexity.ai/*"
       ],
       "js": ["content/content-script.js"],
       "run_at": "document_start",

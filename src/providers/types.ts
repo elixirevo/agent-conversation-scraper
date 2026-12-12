@@ -49,6 +49,8 @@ export interface ProviderAdapter {
 
   /** True when bulk export works by driving the page's DOM rather than the API (Gemini). */
   domBulk?: boolean;
+  /** Site history transport for multi-request or cursor-paginated APIs. */
+  historySite?: import('./history.js').HistorySite;
 }
 
 /** Map a provider-specific role string to our normalized Role, or null to drop. */

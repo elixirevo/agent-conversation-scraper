@@ -4,7 +4,9 @@ import { chatgpt } from './chatgpt.js';
 import { claude } from './claude.js';
 import { gemini } from './gemini.js';
 
-export const ADAPTERS: ProviderAdapter[] = [chatgpt, claude, gemini];
+import { grok, manus, perplexity } from './rendered.js';
+
+export const ADAPTERS: ProviderAdapter[] = [chatgpt, claude, gemini, grok, manus, perplexity];
 
 export function adapterForHost(host: string): ProviderAdapter | null {
   return ADAPTERS.find((a) => a.hostMatch(host)) ?? null;

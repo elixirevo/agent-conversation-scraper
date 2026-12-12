@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Chat history save</title>
+  <!-- Rear conversation bubble -->
+  <path fill="#AAA8F4" d="M60 15H101C113.7 15 124 25.3 124 38V51C124 63.7 113.7 74 101 74H60C47.3 74 37 63.7 37 51V38C37 25.3 47.3 15 60 15Z"/>
+  <!-- Narrow separation between the two bubbles -->
+  <path fill="#D0CFFC" d="M37 34H81C96.5 34 107 45 107 59V73H102V60C102 48 93 39 81 39H37Z"/>
+  <!-- Front conversation bubble and tail -->
+  <path fill="#423AB2" d="M28 38H81C94.3 38 104 47.7 104 61V82C104 95.3 94.3 105 81 105H40L24 116.5C21.5 118.3 18.4 116.1 19.2 113.1L21.8 104.3C11.3 101.6 4 92.9 4 82V61C4 47.7 14.7 38 28 38Z"/>
+  <!-- Conversation dots -->
+  <g fill="#FFFFFF">
+    <circle cx="34" cy="71" r="6"/>
+    <circle cx="53.5" cy="71" r="6"/>
+    <circle cx="73" cy="71" r="6"/>
+  </g>
+  <!-- Save badge, joined to the front bubble -->
+  <path fill="#423AB2" d="M78 77H102C105.6 77 108.8 78.4 111.4 81L117 86.6C119.6 89.2 121 92.4 121 96V110C121 119 113.9 126 105 126H78C69.1 126 62 119 62 110V93C62 84.1 69.1 77 78 77Z"/>
+  <!-- Floppy disk face -->
+  <path fill="#FFFFFF" d="M78 83H78.5V92C78.5 95 80.5 97 83.5 97H97C100 97 102 95 102 92V83H103C105 83 107 84 108.5 85.5L112 89C114 91 115 93 115 96V110C115 115.5 110.5 120 105 120H78C72.5 120 68 115.5 68 110V93C68 87.5 72.5 83 78 83Z"/>
+  <rect x="90.5" y="83" width="6.5" height="10" rx="0.9" fill="#FFFFFF"/>
+  <rect x="74.5" y="103" width="34" height="9.5" rx="2.5" fill="#AAA8F4"/>
+</svg>

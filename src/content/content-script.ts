@@ -20,7 +20,7 @@ import type {
 const WINDOW_TAG = 'acs-interceptor';
 
 // --- provider detection (inlined; mirrors providers/registry) --------------
-function detectProvider(): Provider | null {
+function detectProvider(): 'chatgpt' | 'claude' | 'gemini' | null {
   const h = location.hostname;
   if (h.endsWith('chatgpt.com') || h.endsWith('openai.com')) return 'chatgpt';
   if (h.endsWith('claude.ai')) return 'claude';
@@ -37,9 +37,9 @@ function conversationId(provider: Provider): string {
   return m ? m[1] : '';
 }
 
-function pageTitle(provider: Provider): string {
+function pageTitle(provider: 'chatgpt' | 'claude' | 'gemini'): string {
   const raw = document.title || '';
-  const suffix: Record<Provider, RegExp> = {
+  const suffix: Record<'chatgpt' | 'claude' | 'gemini', RegExp> = {
     chatgpt: /\s*[-|]\s*ChatGPT\s*$/i,
     claude: /\s*[-|]\s*Claude\s*$/i,
     gemini: /\s*[-|]\s*Gemini\s*$/i,
@@ -71,7 +71,7 @@ function safeSendMessage(message: unknown): void {
 window.addEventListener('message', (event) => {
   if (event.source !== window) return;
   const data = event.data as { __acs?: string; kind?: string; url?: string; body?: unknown; authToken?: string };
-  if (!data || data.__acs !== WINDOW_TAG) return;
+  if (!data || data.__acs !== WINDOW_TAG || !detectProvider()) return;
   safeSendMessage({
     type: 'CAPTURE',
     url: data.url ?? '',
@@ -95,7 +95,14 @@ chrome.runtime.onMessage.addListener((message: TabMessage, _sender, sendResponse
   }
 
   if (message.type === 'FETCH_JSON') {
-    fetch(message.url, { credentials: 'include', headers: message.headers ?? {} })
+    if (new URL(message.url, location.href).origin !== location.origin) {
+      sendResponse({ ok: false, error: 'The provider tab changed.' });
+      return;
+    }
+    fetch(message.url, {
+      credentials: 'include', headers: message.headers ?? {},
+      method: message.post ? 'POST' : 'GET', body: message.post ? JSON.stringify(message.post) : undefined,
+    })
       .then(async (r) => {
         const body = await r.json().catch(() => null);
         sendResponse({ ok: r.ok, status: r.status, body } as FetchJsonResult);
@@ -372,7 +379,7 @@ function showToast(text: string, ok: boolean): void {
 }
 
 function ensureButton(): void {
-  if (!detectProvider() || document.getElementById(BTN_ID)) return;
+  if (document.getElementById(BTN_ID)) return;
   if (!document.body) return;
   const btn = document.createElement('button');
   btn.id = BTN_ID;

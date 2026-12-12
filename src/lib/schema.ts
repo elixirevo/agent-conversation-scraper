@@ -1,7 +1,7 @@
 // Common, provider-agnostic conversation model. Every provider adapter
 // normalizes its raw payload (network JSON or scraped DOM) into this shape.
 
-export type Provider = 'chatgpt' | 'claude' | 'gemini';
+export type Provider = 'chatgpt' | 'claude' | 'gemini' | 'grok' | 'manus' | 'perplexity';
 
 export type Role = 'user' | 'assistant' | 'system' | 'tool';
 
@@ -66,4 +66,7 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   chatgpt: 'ChatGPT',
   claude: 'Claude',
   gemini: 'Gemini',
+  grok: 'Grok',
+  manus: 'Manus',
+  perplexity: 'Perplexity',
 };

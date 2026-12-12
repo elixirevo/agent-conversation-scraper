@@ -34,8 +34,11 @@ export type RuntimeMessage =
 export type TabMessage =
   // SW -> content: scrape the currently rendered conversation from the DOM
   | { type: 'SCRAPE_DOM' }
+  | { type: 'MANUS_HISTORY'; request: { operation: 'list'; offset: number } | { operation: 'read'; id: string; before?: string; olderCursor?: string } }
+  | { type: 'READ_THREAD'; provider: Provider; id: string }
+  | { type: 'LIST_THREADS'; provider: Provider }
   // SW -> content: run a same-origin fetch (reuses the page's session cookies)
-  | { type: 'FETCH_JSON'; url: string; headers?: Record<string, string> }
+  | { type: 'FETCH_JSON'; url: string; post?: object; headers?: Record<string, string> }
   // SW -> content: read the Gemini conversation list from the sidebar (no navigation)
   | { type: 'GEMINI_LIST' }
   // SW -> content: fetch one Gemini conversation via the batchexecute RPC (no navigation)
